@@ -31,11 +31,130 @@ index a23f4cd8d2..9af849cb6f 100644
  
 -mod function_is_too_complex;
 +pub mod function_is_too_complex;
+diff --git a/crates/ty_python_semantic/src/place.rs b/crates/ty_python_semantic/src/place.rs
+index 5480f99ae3..60574f11bd 100644
+--- a/crates/ty_python_semantic/src/place.rs
++++ b/crates/ty_python_semantic/src/place.rs
+@@ -133,7 +133,7 @@ impl<'db> Provenance<'db> {
+ 
+ /// A defined place with its raw type, origin, definedness, public-type policy, and provenance.
+ #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+-pub(crate) struct DefinedPlace<'db, T = Type<'db>> {
++pub struct DefinedPlace<'db, T = Type<'db>> {
+     pub(crate) ty: T,
+     pub(crate) origin: TypeOrigin,
+     pub(crate) definedness: Definedness,
+@@ -233,7 +233,7 @@ impl<'db> DefinedPlace<'db> {
+ #[derive(
+     Debug, Clone, Copy, Default, Hash, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue,
+ )]
+-pub(crate) enum Place<'db> {
++pub enum Place<'db> {
+     Defined(DefinedPlace<'db>),
+     #[default]
+     Undefined,
+@@ -289,7 +289,7 @@ impl<'db> Place<'db> {
+     ///
+     /// If the place is *definitely* undefined, this function will return `None`. Otherwise,
+     /// if there is at least one control-flow path where the place is defined, return the type.
+-    pub(crate) fn ignore_possibly_undefined(&self) -> Option<Type<'db>> {
++    pub fn ignore_possibly_undefined(&self) -> Option<Type<'db>> {
+         match self {
+             Place::Defined(defined) => Some(defined.ty),
+             Place::Undefined => None,
+@@ -1131,8 +1131,8 @@ impl<'db> PlaceFromDeclarationsResult<'db> {
+ #[derive(
+     Debug, Clone, Default, Copy, Hash, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue,
+ )]
+-pub(crate) struct PlaceAndQualifiers<'db> {
+-    pub(crate) place: Place<'db>,
++pub struct PlaceAndQualifiers<'db> {
++    pub place: Place<'db>,
+     pub(crate) qualifiers: TypeQualifiers,
+ }
+ 
 diff --git a/crates/ty_python_semantic/src/types.rs b/crates/ty_python_semantic/src/types.rs
-index 2a96414d27..1a6e4f32bb 100644
+index d1abeac053..c2b1496304 100644
 --- a/crates/ty_python_semantic/src/types.rs
 +++ b/crates/ty_python_semantic/src/types.rs
-@@ -162,7 +162,7 @@ mod iteration;
+@@ -40,9 +40,10 @@ pub use self::dedicated::pytest::{
+ pub(crate) use self::diagnostic::TypeCheckDiagnostics;
+ pub(crate) use self::diagnostic::register_lints;
+ pub use self::diagnostic::{UNDEFINED_REVEAL, UNRESOLVED_REFERENCE};
++pub use self::infer::infer_definition_types;
+ pub(crate) use self::infer::{
+     InferredDeclaration, TypeContext, infer_complete_scope_types, infer_deferred_types,
+-    infer_definition_types, infer_expression_type, infer_expression_types,
++    infer_expression_type, infer_expression_types,
+     infer_predicate_truthiness, infer_same_file_expression_type, infer_scope_types,
+     is_discarded_dict_key_assignment, original_class_type,
+ };
+@@ -65,9 +66,10 @@ pub(crate) use self::set_theoretic::builder::{
+     IntersectionBuilder, UnionAccumulator, UnionBuilder,
+ };
+ pub use self::set_theoretic::{IntersectionType, UnionType};
+-pub(crate) use self::signatures::Signature;
+-pub use self::signatures::{ParameterDefault, ParameterKind};
+-pub(crate) use self::subclass_of::{SubclassOfInner, SubclassOfType};
++pub use self::signatures::Signature;
++pub use self::signatures::{ParameterDefault, ParameterKind, ParametersKind};
++pub use self::subclass_of::SubclassOfInner;
++pub(crate) use self::subclass_of::SubclassOfType;
+ pub(crate) use self::type_expansion::expand_type;
+ pub(crate) use crate::diagnostic::add_inferred_python_version_hint_to_diagnostic;
+ use crate::place::{
+@@ -78,7 +80,8 @@ use crate::suppression::check_suppressions;
+ use crate::types::bound_super::BoundSuperType;
+ use crate::types::call::bind::ConstructorCallableKind;
+ use crate::types::call::{Binding, Bindings, CallArguments, CallableBinding};
+-pub(crate) use crate::types::callable::{CallableType, CallableTypes};
++pub use crate::types::callable::CallableType;
++pub(crate) use crate::types::callable::CallableTypes;
+ pub(crate) use crate::types::class_base::ClassBase;
+ use crate::types::constraints::ConstraintSetBuilder;
+ use crate::types::context::{LintDiagnosticGuard, LintDiagnosticGuardBuilder};
+@@ -91,18 +94,19 @@ pub(crate) use crate::types::enums::{EnumClassLiteral, EnumComplementType, enum_
+ pub(crate) use crate::types::equality::{ComparisonSoundnessPolicy, equality_truthiness};
+ use crate::types::function::{
+     DataclassTransformerFlags, DataclassTransformerParams, FunctionDecorators, FunctionSpans,
+-    FunctionType, KnownFunction, OverloadLiteral,
++    KnownFunction, OverloadLiteral,
+ };
++pub use crate::types::function::FunctionType;
+ pub(crate) use crate::types::generics::GenericContext;
+ use crate::types::generics::{ApplySpecialization, Specialization, bind_typevar};
+-use crate::types::infer::InferenceFlags;
++pub use crate::types::infer::InferenceFlags;
+ use crate::types::known_instance::{InternedConstraintSet, InternedType, SentinelInstance};
+ pub use crate::types::method::{BoundMethodType, KnownBoundMethodType, WrapperDescriptorKind};
+ use crate::types::mro::{MroIterator, StaticMroError};
+ pub(crate) use crate::types::narrow::{NarrowingConstraint, infer_narrowing_constraints};
+ use crate::types::newtype::NewType;
+ use crate::types::signatures::{CallableSignature, ConcatenateTail, walk_signature};
+-pub(crate) use crate::types::signatures::{Parameter, Parameters};
++pub use crate::types::signatures::{Parameter, Parameters};
+ use crate::types::special_form::TypeQualifier;
+ use crate::types::tuple::TupleSpec;
+ pub use crate::types::type_alias::TypeAliasType;
+@@ -121,13 +125,13 @@ use crate::types::visitor::{
+     any_over_type, any_over_type_including_alias_arguments, dynamic_content,
+ };
+ use crate::{Db, FxOrderSet, HasType, NameKind, Program, SemanticModel};
+-pub(crate) use class::{ClassLiteral, ClassType, GenericAlias, StaticClassLiteral};
++pub use class::{ClassLiteral, ClassType};
++pub(crate) use class::{GenericAlias, StaticClassLiteral};
+ pub use class::{KnownClass, MethodDecorator, SlotDescriptorType};
+ use instance::Protocol;
+ pub use instance::{NominalInstanceType, ProtocolInstanceType};
+-pub(crate) use literal::{
+-    BytesLiteralType, EnumLiteralType, LiteralValueType, LiteralValueTypeKind, StringLiteralType,
+-};
++pub use literal::{LiteralValueType, LiteralValueTypeKind};
++pub(crate) use literal::{BytesLiteralType, EnumLiteralType, StringLiteralType};
+ pub use special_form::SpecialFormType;
+ use ty_python_core::definition::{Definition, DefinitionKind};
+ use ty_python_core::place::ScopedPlaceId;
+@@ -162,14 +166,14 @@ mod iteration;
  mod known_instance;
  pub mod list_members;
  mod literal;
@@ -44,7 +163,15 @@ index 2a96414d27..1a6e4f32bb 100644
  mod member;
  mod method;
  mod mro;
-@@ -282,7 +282,7 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
+ pub(crate) mod narrow;
+ mod newtype;
+ mod overrides;
+-mod protocol_class;
++pub mod protocol_class;
+ mod recursive;
+ pub(crate) use recursive::RecursiveMapping;
+ pub use recursive::{RecursiveType, RecursiveVar, UnfoldResult};
+@@ -282,7 +286,7 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
  }
  
  /// Infer the type of a binding.
@@ -53,7 +180,34 @@ index 2a96414d27..1a6e4f32bb 100644
      let inference = infer_definition_types(db, definition);
      inference.binding_type(definition)
  }
-@@ -9047,7 +9047,7 @@ impl<'db> Type<'db> {
+@@ -1385,7 +1389,7 @@ enum InstanceFallbackShadowsNonDataDescriptor {
+ 
+ bitflags! {
+     #[derive(Clone, Debug, Copy, PartialEq, Eq, Hash)]
+-    pub(crate) struct MemberLookupPolicy: u8 {
++    pub struct MemberLookupPolicy: u8 {
+         /// Dunder methods are looked up on the meta-type of a type without potentially falling
+         /// back on attributes on the type itself. For example, when implicitly invoked on an
+         /// instance, dunder methods are not looked up as instance attributes. And when invoked
+@@ -3337,7 +3341,7 @@ impl<'db> Type<'db> {
+         matches!(self, Type::PropertyInstance(..))
+     }
+ 
+-    pub(crate) fn module_literal(
++    pub fn module_literal(
+         db: &'db dyn Db,
+         importing_file: ProgramFile<'db>,
+         submodule: Module<'db>,
+@@ -5182,7 +5186,7 @@ impl<'db> Type<'db> {
+     /// method corresponds to `inspect.getattr_static(<object of type 'self'>, name)`.
+     ///
+     /// See also: [`Type::member`]
+-    fn static_member(
++    pub fn static_member(
+         &self,
+         db: &'db dyn Db,
+         env: &ProgramEnvironment<'db>,
+@@ -9231,7 +9235,7 @@ impl<'db> Type<'db> {
      /// Use this only when an over-approximation is sound, such as constructor inference or a
      /// source-side relation. Target-side subtype checks must use [`Self::to_instance`].
      #[must_use]
@@ -62,11 +216,144 @@ index 2a96414d27..1a6e4f32bb 100644
          self,
          db: &'db dyn Db,
          env: &ProgramEnvironment<'db>,
+@@ -9332,7 +9336,7 @@ impl<'db> Type<'db> {
+     ///
+     /// The `scope_id` and `typevar_binding_context` arguments must always come from the file we are currently inferring, so
+     /// as to avoid cross-module AST dependency.
+-    fn in_type_expression(
++    pub fn in_type_expression(
+         &self,
+         db: &'db dyn Db,
+         scope_id: ScopeId<'db>,
+diff --git a/crates/ty_python_semantic/src/types/callable.rs b/crates/ty_python_semantic/src/types/callable.rs
+index 5f6cd0df0f..611e718d0c 100644
+--- a/crates/ty_python_semantic/src/types/callable.rs
++++ b/crates/ty_python_semantic/src/types/callable.rs
+@@ -752,7 +752,7 @@ impl From<TypeRelation> for UpcastPolicy {
+ #[salsa::interned(debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
+ pub struct CallableType<'db> {
+     #[returns(ref)]
+-    pub(crate) signatures: CallableSignature<'db>,
++    pub signatures: CallableSignature<'db>,
+ 
+     #[returns(copy)]
+     pub(super) kind: CallableTypeKind,
+diff --git a/crates/ty_python_semantic/src/types/class.rs b/crates/ty_python_semantic/src/types/class.rs
+index c7d588d893..0ffc7b1244 100644
+--- a/crates/ty_python_semantic/src/types/class.rs
++++ b/crates/ty_python_semantic/src/types/class.rs
+@@ -411,7 +411,7 @@ pub struct GenericAlias<'db> {
+     #[returns(copy)]
+     pub(crate) origin: StaticClassLiteral<'db>,
+     #[returns(copy)]
+-    pub(crate) specialization: Specialization<'db>,
++    pub specialization: Specialization<'db>,
+ }
+ 
+ pub(super) fn walk_generic_alias<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
+@@ -775,7 +775,7 @@ impl<'db> ClassLiteral<'db> {
+     }
+ 
+     /// Returns an iterator over the MRO.
+-    pub(crate) fn iter_mro(self, db: &'db dyn Db) -> MroIterator<'db> {
++    pub fn iter_mro(self, db: &'db dyn Db) -> MroIterator<'db> {
+         MroIterator::new(db, self, None)
+     }
+ 
+@@ -823,7 +823,7 @@ impl<'db> ClassLiteral<'db> {
+     }
+ 
+     /// Look up a class-level member by iterating through the MRO.
+-    pub(crate) fn class_member(
++    pub fn class_member(
+         self,
+         db: &'db dyn Db,
+         env: &ProgramEnvironment<'db>,
+@@ -1144,7 +1144,7 @@ impl<'db> ClassLiteral<'db> {
+     }
+ 
+     /// Returns the instance member lookup.
+-    pub(crate) fn instance_member(
++    pub fn instance_member(
+         self,
+         db: &'db dyn Db,
+         env: &ProgramEnvironment<'db>,
+@@ -1208,7 +1208,7 @@ impl<'db> ClassLiteral<'db> {
+     ///
+     /// Note that when this is a namedtuple this always returns a sequence
+     /// of length one corresponding to `tuple`.
+-    pub(crate) fn explicit_bases(self, db: &'db dyn Db) -> Box<[Type<'db>]> {
++    pub fn explicit_bases(self, db: &'db dyn Db) -> Box<[Type<'db>]> {
+         match self {
+             Self::Static(static_class) => static_class.explicit_bases(db).into(),
+             Self::Dynamic(dynamic_class) => dynamic_class.explicit_bases(db).into(),
+@@ -1322,7 +1322,7 @@ impl<'db> ClassType<'db> {
+     ///
+     /// For a non-generic class, this returns the class literal directly.
+     /// For a generic alias, this returns the alias's origin.
+-    pub(crate) fn class_literal(self, db: &'db dyn Db) -> ClassLiteral<'db> {
++    pub fn class_literal(self, db: &'db dyn Db) -> ClassLiteral<'db> {
+         match self {
+             Self::NonGeneric(literal) => literal,
+             Self::Generic(generic) => ClassLiteral::Static(generic.origin(db)),
+diff --git a/crates/ty_python_semantic/src/types/class/static_literal.rs b/crates/ty_python_semantic/src/types/class/static_literal.rs
+index 5dafb333fc..ba9378203f 100644
+--- a/crates/ty_python_semantic/src/types/class/static_literal.rs
++++ b/crates/ty_python_semantic/src/types/class/static_literal.rs
+@@ -86,7 +86,7 @@ pub struct StaticClassLiteral<'db> {
+     pub(crate) name: Name,
+ 
+     #[returns(copy)]
+-    pub(crate) body_scope: ScopeId<'db>,
++    pub body_scope: ScopeId<'db>,
+ 
+     #[returns(copy)]
+     pub(crate) header: StaticClassHeader<'db>,
+@@ -713,7 +713,7 @@ impl<'db> StaticClassLiteral<'db> {
+     ///
+     /// Were this not a salsa query, then the calling query
+     /// would depend on the class's AST and rerun for every change in that file.
+-    pub(crate) fn explicit_bases(self, db: &'db dyn Db) -> &'db [Type<'db>] {
++    pub fn explicit_bases(self, db: &'db dyn Db) -> &'db [Type<'db>] {
+         #[salsa::tracked(
+             returns(deref),
+             cycle_initial=|db, id, _, input| explicit_bases_cycle_initial(db, id, input),
+diff --git a/crates/ty_python_semantic/src/types/class_base.rs b/crates/ty_python_semantic/src/types/class_base.rs
+index 7dcf8dc8e2..32cd11b495 100644
+--- a/crates/ty_python_semantic/src/types/class_base.rs
++++ b/crates/ty_python_semantic/src/types/class_base.rs
+@@ -369,7 +369,7 @@ impl<'db> ClassBase<'db> {
+         }
+     }
+ 
+-    pub(super) fn into_class(self) -> Option<ClassType<'db>> {
++    pub fn into_class(self) -> Option<ClassType<'db>> {
+         match self {
+             Self::Class(class) => Some(class),
+             Self::Any
 diff --git a/crates/ty_python_semantic/src/types/function.rs b/crates/ty_python_semantic/src/types/function.rs
-index 53e980e478..453aba5842 100644
+index e8ac5a590d..a6be5d8578 100644
 --- a/crates/ty_python_semantic/src/types/function.rs
 +++ b/crates/ty_python_semantic/src/types/function.rs
-@@ -1637,7 +1637,7 @@ impl<'db> FunctionType<'db> {
+@@ -468,7 +468,7 @@ impl<'db> OverloadLiteral<'db> {
+     /// calling query is not in the same file as this function is defined in, then this will create
+     /// a cross-module dependency directly on the full AST which will lead to cache
+     /// over-invalidation.
+-    fn definition(self, db: &'db dyn Db) -> Definition<'db> {
++    pub fn definition(self, db: &'db dyn Db) -> Definition<'db> {
+         let body_scope = self.body_scope(db);
+         let index = semantic_index(db, body_scope.program_file(db));
+         let node = function_node_ref(index, body_scope.file_scope_id(db));
+@@ -1631,7 +1631,7 @@ impl<'db> FunctionType<'db> {
+         self.literal(db).last_definition.node(db, file, module)
+     }
+ 
+-    pub(crate) fn name(self, db: &'db dyn Db) -> &'db ast::name::Name {
++    pub fn name(self, db: &'db dyn Db) -> &'db ast::name::Name {
+         self.literal(db).name(db)
+     }
+ 
+@@ -1701,7 +1701,7 @@ impl<'db> FunctionType<'db> {
      /// calling query is not in the same file as this function is defined in, then this will create
      /// a cross-module dependency directly on the full AST which will lead to cache
      /// over-invalidation.
@@ -75,6 +362,46 @@ index 53e980e478..453aba5842 100644
          self.literal(db).definition(db)
      }
  
+@@ -1793,7 +1793,7 @@ impl<'db> FunctionType<'db> {
+ 
+     /// Returns all of the overload signatures and the implementation definition, if any, of this
+     /// function. The overload signatures will be in source order.
+-    pub(crate) fn overloads_and_implementation(
++    pub fn overloads_and_implementation(
+         self,
+         db: &'db dyn Db,
+     ) -> (&'db [OverloadLiteral<'db>], Option<OverloadLiteral<'db>>) {
+@@ -1819,7 +1819,7 @@ impl<'db> FunctionType<'db> {
+     ///
+     /// This is the signature as seen by external callers, possibly modified by decorators and/or
+     /// overloaded.
+-    pub(crate) fn signature(self, db: &'db dyn Db) -> &'db CallableSignature<'db> {
++    pub fn signature(self, db: &'db dyn Db) -> &'db CallableSignature<'db> {
+         self.updated_signature(db)
+             .unwrap_or_else(|| self.literal_signature(db))
+     }
+@@ -2089,7 +2089,7 @@ impl<'db> FunctionType<'db> {
+         cycle_initial=|_, _, _, _|Signature::bottom(),
+         heap_size=ruff_memory_usage::heap_size,
+     )]
+-    pub(crate) fn last_definition_signature(self, db: &'db dyn Db) -> Signature<'db> {
++    pub fn last_definition_signature(self, db: &'db dyn Db) -> Signature<'db> {
+         let literal = self.literal(db);
+         if literal.has_separate_implementation(db) {
+             self.updated_implementation_signature(db)
+diff --git a/crates/ty_python_semantic/src/types/generics.rs b/crates/ty_python_semantic/src/types/generics.rs
+index e1f1b350ad..6cc6b2b3aa 100644
+--- a/crates/ty_python_semantic/src/types/generics.rs
++++ b/crates/ty_python_semantic/src/types/generics.rs
+@@ -1187,7 +1187,7 @@ pub struct Specialization<'db> {
+     #[returns(copy)]
+     pub(crate) generic_context: GenericContext<'db>,
+     #[returns(deref)]
+-    pub(crate) types: Box<[Type<'db>]>,
++    pub types: Box<[Type<'db>]>,
+     /// The materialization kind of the specialization. For example, given an invariant
+     /// generic type `A`, `Top[A[Any]]` is a supertype of all materializations of `A[Any]`,
+     /// and is represented here with `Some(MaterializationKind::Top)`. Similarly,
 diff --git a/crates/ty_python_semantic/src/types/ide_support.rs b/crates/ty_python_semantic/src/types/ide_support.rs
 index 00bec833cf..a688bf5c38 100644
 --- a/crates/ty_python_semantic/src/types/ide_support.rs
@@ -88,6 +415,177 @@ index 00bec833cf..a688bf5c38 100644
      db: &'db dyn Db,
      class: ClassLiteral<'db>,
      member_name: &str,
+diff --git a/crates/ty_python_semantic/src/types/infer.rs b/crates/ty_python_semantic/src/types/infer.rs
+index 494659c8e5..293798c23c 100644
+--- a/crates/ty_python_semantic/src/types/infer.rs
++++ b/crates/ty_python_semantic/src/types/infer.rs
+@@ -264,7 +264,7 @@ fn normalize_collection_use_constraints<'db>(
+     },
+     heap_size=ruff_memory_usage::heap_size
+ )]
+-pub(crate) fn infer_definition_types<'db>(
++pub fn infer_definition_types<'db>(
+     db: &'db dyn Db,
+     definition: Definition<'db>,
+ ) -> DefinitionInference<'db> {
+@@ -1221,7 +1221,7 @@ impl<'db> InferredDeclaration<'db> {
+ 
+ /// The inferred types for a definition region.
+ #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+-pub(crate) struct DefinitionInference<'db> {
++pub struct DefinitionInference<'db> {
+     /// The types of every expression in this region.
+     expressions: FrozenMap<ExpressionNodeKey, Type<'db>>,
+ 
+@@ -1904,7 +1904,7 @@ impl<'db> DefinitionInference<'db> {
+         }
+     }
+ 
+-    pub(crate) fn undecorated_type(&self) -> Option<Type<'db>> {
++    pub fn undecorated_type(&self) -> Option<Type<'db>> {
+         match self.extra.as_deref() {
+             Some(DefinitionInferenceExtra::Undecorated(undecorated_type)) => {
+                 Some(**undecorated_type)
+@@ -1930,7 +1930,7 @@ impl<'db> DefinitionInference<'db> {
+         }
+     }
+ 
+-    pub(crate) fn function_type(&self, definition: Definition<'db>) -> Option<FunctionType<'db>> {
++    pub fn function_type(&self, definition: Definition<'db>) -> Option<FunctionType<'db>> {
+         let ty = if let Some(undecorated) = self.undecorated_type() {
+             undecorated
+         } else {
+@@ -2424,7 +2424,7 @@ impl<'db> StatementInferenceInner<'db> {
+ 
+ bitflags::bitflags! {
+     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+-    pub(crate) struct InferenceFlags: u16 {
++    pub struct InferenceFlags: u16 {
+         /// Whether to allow `ParamSpec` in type expressions.
+         ///
+         /// In most contexts inside type expressions, bare `ParamSpec`s are not allowed.
+diff --git a/crates/ty_python_semantic/src/types/instance.rs b/crates/ty_python_semantic/src/types/instance.rs
+index 17a3770b15..f284e44831 100644
+--- a/crates/ty_python_semantic/src/types/instance.rs
++++ b/crates/ty_python_semantic/src/types/instance.rs
+@@ -274,7 +274,7 @@ impl<'db> NominalInstanceType<'db> {
+         }
+     }
+ 
+-    pub(super) fn class(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> ClassType<'db> {
++    pub fn class(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> ClassType<'db> {
+         match self.0 {
+             NominalInstanceInner::ExactTuple(tuple) => tuple.to_class_type(db),
+             NominalInstanceInner::NonTuple(class) => class.class(db),
+@@ -323,7 +323,7 @@ impl<'db> NominalInstanceType<'db> {
+ 
+     /// Returns the [`KnownClass`] that this is a nominal instance of, or `None` if it is not an
+     /// instance of a known class.
+-    pub(super) fn known_class(&self, db: &'db dyn Db) -> Option<KnownClass> {
++    pub fn known_class(&self, db: &'db dyn Db) -> Option<KnownClass> {
+         match self.0 {
+             NominalInstanceInner::ExactTuple(_) => Some(KnownClass::Tuple),
+             NominalInstanceInner::NonTuple(class) => class.class(db).known(db),
+@@ -349,7 +349,7 @@ impl<'db> NominalInstanceType<'db> {
+     ///
+     /// I.e., for the type `tuple[int, str]`, this will return the tuple spec `[int, str]`.
+     /// For a subclass of `tuple[int, str]`, it will return the same tuple spec.
+-    pub(super) fn tuple_spec(
++    pub fn tuple_spec(
+         &self,
+         db: &'db dyn Db,
+         env: &ProgramEnvironment<'db>,
+@@ -1837,7 +1837,7 @@ impl<'db> ProtocolInstanceType<'db> {
+     }
+ 
+     /// Return the class that defines this protocol, if it is class-backed.
+-    pub(super) fn class_origin(self, db: &'db dyn Db) -> Option<ProtocolClass<'db>> {
++    pub fn class_origin(self, db: &'db dyn Db) -> Option<ProtocolClass<'db>> {
+         match self.inner {
+             Protocol::FromClass(class) => Some(class),
+             Protocol::Synthesized(_) => None,
+@@ -1846,7 +1846,7 @@ impl<'db> ProtocolInstanceType<'db> {
+     }
+ 
+     /// Returns the pending materialization of a class-based protocol, if any.
+-    pub(super) fn materialization_kind(self, db: &'db dyn Db) -> Option<MaterializationKind> {
++    pub fn materialization_kind(self, db: &'db dyn Db) -> Option<MaterializationKind> {
+         match self.inner {
+             Protocol::Materialized(materialized) => Some(materialized.materialization_kind(db)),
+             Protocol::FromClass(_) | Protocol::Synthesized(_) => None,
+diff --git a/crates/ty_python_semantic/src/types/literal.rs b/crates/ty_python_semantic/src/types/literal.rs
+index 5130450263..ae4677fec3 100644
+--- a/crates/ty_python_semantic/src/types/literal.rs
++++ b/crates/ty_python_semantic/src/types/literal.rs
+@@ -76,7 +76,7 @@ impl LiteralFlags {
+ }
+ 
+ #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+-pub(crate) enum LiteralValueTypeKind<'db> {
++pub enum LiteralValueTypeKind<'db> {
+     /// An integer literal
+     Int(IntLiteralType),
+     /// A boolean literal, either `True` or `False`.
+@@ -192,7 +192,7 @@ impl<'db> LiteralValueType<'db> {
+         self.flags().is_promotable()
+     }
+ 
+-    pub(crate) const fn kind(self) -> LiteralValueTypeKind<'db> {
++    pub const fn kind(self) -> LiteralValueTypeKind<'db> {
+         match self.0 {
+             LiteralValueTypeInner::Int(v, _) => LiteralValueTypeKind::Int(v),
+             LiteralValueTypeInner::Bool(v, _) => LiteralValueTypeKind::Bool(v),
+@@ -349,13 +349,13 @@ impl<'db> From<LiteralValueType<'db>> for Type<'db> {
+ // This type has the same alignment as `salsa::Id`, allowing `LiteralValueType` to use a smaller
+ // discriminant.
+ #[derive(Copy, Clone, PartialEq, Eq, Hash, get_size2::GetSize)]
+-pub(crate) struct IntLiteralType {
++pub struct IntLiteralType {
+     high: u32,
+     low: u32,
+ }
+ 
+ impl IntLiteralType {
+-    pub(crate) fn as_i64(self) -> i64 {
++    pub fn as_i64(self) -> i64 {
+         (i64::from(self.high) << 32) | i64::from(self.low)
+     }
+ 
+@@ -397,7 +397,7 @@ impl std::cmp::PartialOrd for IntLiteralType {
+ #[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+ pub struct StringLiteralType<'db> {
+     #[returns(deref)]
+-    pub(crate) value: CompactString,
++    pub value: CompactString,
+ }
+ 
+ // The Salsa heap is tracked separately.
+@@ -413,7 +413,7 @@ impl<'db> StringLiteralType<'db> {
+ #[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+ pub struct BytesLiteralType<'db> {
+     #[returns(deref)]
+-    pub(crate) value: Box<[u8]>,
++    pub value: Box<[u8]>,
+ }
+ 
+ // The Salsa heap is tracked separately.
+@@ -441,14 +441,14 @@ pub struct EnumLiteralType<'db> {
+     pub(crate) enum_class_literal: EnumClassLiteral<'db>,
+     /// The name of the enum member
+     #[returns(ref)]
+-    pub(crate) name: Name,
++    pub name: Name,
+ }
+ 
+ // The Salsa heap is tracked separately.
+ impl get_size2::GetSize for EnumLiteralType<'_> {}
+ 
+ impl<'db> EnumLiteralType<'db> {
+-    pub(crate) fn enum_class(self, db: &'db dyn Db) -> ClassLiteral<'db> {
++    pub fn enum_class(self, db: &'db dyn Db) -> ClassLiteral<'db> {
+         self.enum_class_literal(db).class_literal(db)
+     }
+ 
 diff --git a/crates/ty_python_semantic/src/types/match_pattern.rs b/crates/ty_python_semantic/src/types/match_pattern.rs
 index 52865b6061..72cdc271e2 100644
 --- a/crates/ty_python_semantic/src/types/match_pattern.rs
@@ -110,3 +608,302 @@ index 52865b6061..72cdc271e2 100644
      db: &dyn Db,
      env: &ProgramEnvironment<'_>,
      class: ClassLiteral<'_>,
+diff --git a/crates/ty_python_semantic/src/types/method.rs b/crates/ty_python_semantic/src/types/method.rs
+index 3ed3b92545..b51eac2f85 100644
+--- a/crates/ty_python_semantic/src/types/method.rs
++++ b/crates/ty_python_semantic/src/types/method.rs
+@@ -174,7 +174,7 @@ impl<'db> BoundMethodType<'db> {
+     }
+ 
+     /// The captured receiver, exposed through the bound method's `__self__` attribute.
+-    pub(crate) fn self_instance(self, db: &'db dyn Db) -> Type<'db> {
++    pub fn self_instance(self, db: &'db dyn Db) -> Type<'db> {
+         self.receiver(db).self_instance(db)
+     }
+ 
+@@ -183,7 +183,7 @@ impl<'db> BoundMethodType<'db> {
+     }
+ 
+     /// Returns the underlying Python function, when the bound callable has a function definition.
+-    pub(crate) fn function(self, db: &'db dyn Db) -> Option<FunctionType<'db>> {
++    pub fn function(self, db: &'db dyn Db) -> Option<FunctionType<'db>> {
+         self.func(db).as_function_literal()
+     }
+ 
+diff --git a/crates/ty_python_semantic/src/types/mro.rs b/crates/ty_python_semantic/src/types/mro.rs
+index 9bd0340aab..67e1945850 100644
+--- a/crates/ty_python_semantic/src/types/mro.rs
++++ b/crates/ty_python_semantic/src/types/mro.rs
+@@ -599,7 +599,7 @@ impl<'db> FromIterator<ClassBase<'db>> for Mro<'db> {
+ /// loading the cached MRO comes with a certain amount of overhead, so it's best to avoid calling the
+ /// Salsa-tracked [`StaticClassLiteral::try_mro_ancestors`] method unless it's absolutely necessary.
+ #[derive(Clone)]
+-pub(crate) struct MroIterator<'db> {
++pub struct MroIterator<'db> {
+     db: &'db dyn Db,
+ 
+     /// The class whose MRO we're iterating over
+diff --git a/crates/ty_python_semantic/src/types/protocol_class.rs b/crates/ty_python_semantic/src/types/protocol_class.rs
+index 680563299a..59e02f36b0 100644
+--- a/crates/ty_python_semantic/src/types/protocol_class.rs
++++ b/crates/ty_python_semantic/src/types/protocol_class.rs
+@@ -58,7 +58,7 @@ impl<'db> ClassType<'db> {
+ 
+ /// Representation of a single `Protocol` class definition.
+ #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+-pub(super) struct ProtocolClass<'db>(ClassType<'db>);
++pub struct ProtocolClass<'db>(ClassType<'db>);
+ 
+ impl<'db> ProtocolClass<'db> {
+     /// Returns the protocol members of this class.
+diff --git a/crates/ty_python_semantic/src/types/set_theoretic.rs b/crates/ty_python_semantic/src/types/set_theoretic.rs
+index d19c1b0f10..eaf37678c9 100644
+--- a/crates/ty_python_semantic/src/types/set_theoretic.rs
++++ b/crates/ty_python_semantic/src/types/set_theoretic.rs
+@@ -1348,7 +1348,7 @@ impl<'db> IntersectionType<'db> {
+ 
+     /// Returns an iterator over the positive elements of the intersection. If
+     /// there are no positive elements, returns a single `object` type.
+-    pub(crate) fn positive_elements_or_object(
++    pub fn positive_elements_or_object(
+         self,
+         db: &'db dyn Db,
+     ) -> impl Iterator<Item = Type<'db>> {
+@@ -1600,7 +1600,7 @@ impl<'db> IntersectionType<'db> {
+         self.positive(db).iter().copied()
+     }
+ 
+-    pub(crate) fn iter_negative(self, db: &'db dyn Db) -> impl Iterator<Item = Type<'db>> {
++    pub fn iter_negative(self, db: &'db dyn Db) -> impl Iterator<Item = Type<'db>> {
+         self.negative(db).iter().copied()
+     }
+ 
+diff --git a/crates/ty_python_semantic/src/types/signatures.rs b/crates/ty_python_semantic/src/types/signatures.rs
+index eff5016c7c..fdcb35d340 100644
+--- a/crates/ty_python_semantic/src/types/signatures.rs
++++ b/crates/ty_python_semantic/src/types/signatures.rs
+@@ -177,7 +177,7 @@ impl<'db> CallableSignature<'db> {
+         }
+     }
+ 
+-    pub(crate) fn iter(&self) -> std::slice::Iter<'_, Signature<'db>> {
++    pub fn iter(&self) -> std::slice::Iter<'_, Signature<'db>> {
+         self.overloads.iter()
+     }
+ 
+@@ -695,7 +695,7 @@ pub struct Signature<'db> {
+     parameters: Parameters<'db>,
+ 
+     /// Return type. If no annotation was provided, this is `Unknown`.
+-    pub(crate) return_ty: Type<'db>,
++    pub return_ty: Type<'db>,
+ }
+ 
+ /// Signature data needed only for overload diagnostics, receiver binding, or `ParamSpec` values.
+@@ -1396,7 +1396,7 @@ impl<'db> Signature<'db> {
+     }
+ 
+     /// Return the parameters in this signature.
+-    pub(crate) fn parameters(&self) -> &Parameters<'db> {
++    pub fn parameters(&self) -> &Parameters<'db> {
+         &self.parameters
+     }
+ 
+@@ -4964,7 +4964,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
+ 
+ /// The tail of a `Concatenate[T1, T2, Tn, tail]` form.
+ #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+-pub(crate) enum ConcatenateTail<'db> {
++pub enum ConcatenateTail<'db> {
+     /// Represents the `Concatenate[T1, T2, Tn, ...]` form where the prefix parameters are followed
+     /// by a gradual `*args: Any, **kwargs: Any`.
+     Gradual,
+@@ -4982,7 +4982,7 @@ pub(crate) enum ConcatenateTail<'db> {
+ #[derive(
+     Copy, Clone, Debug, Default, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue,
+ )]
+-pub(crate) enum ParametersKind<'db> {
++pub enum ParametersKind<'db> {
+     /// A standard parameter list.
+     #[default]
+     Standard,
+@@ -5042,7 +5042,7 @@ struct ParametersData<'db> {
+ }
+ 
+ #[derive(Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+-pub(crate) struct Parameters<'db> {
++pub struct Parameters<'db> {
+     data: Arc<ParametersData<'db>>,
+ }
+ 
+@@ -5231,11 +5231,11 @@ impl<'db> Parameters<'db> {
+         )
+     }
+ 
+-    pub(crate) fn as_slice(&self) -> &[Parameter<'db>] {
++    pub fn as_slice(&self) -> &[Parameter<'db>] {
+         &self.data.value
+     }
+ 
+-    pub(crate) fn kind(&self) -> ParametersKind<'db> {
++    pub fn kind(&self) -> ParametersKind<'db> {
+         self.data.kind
+     }
+ 
+@@ -6062,7 +6062,7 @@ impl ParameterNamePrefix {
+ }
+ 
+ #[derive(Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+-pub(crate) struct Parameter<'db> {
++pub struct Parameter<'db> {
+     /// Annotated type of the parameter. If no annotation was provided, this is `Unknown`.
+     annotated_type: Type<'db>,
+ 
+@@ -6434,7 +6434,7 @@ impl<'db> Parameter<'db> {
+     }
+ 
+     /// Annotated type of the parameter. If no annotation was provided, this is `Unknown`.
+-    pub(crate) fn annotated_type(&self) -> Type<'db> {
++    pub fn annotated_type(&self) -> Type<'db> {
+         self.annotated_type
+     }
+ 
+@@ -6448,7 +6448,7 @@ impl<'db> Parameter<'db> {
+     }
+ 
+     /// Returns the source definition represented by this parameter, if any.
+-    pub(crate) fn definition(&self) -> Option<Definition<'db>> {
++    pub fn definition(&self) -> Option<Definition<'db>> {
+         self.definition
+     }
+ 
+@@ -6460,17 +6460,17 @@ impl<'db> Parameter<'db> {
+     }
+ 
+     /// Kind of the parameter.
+-    pub(crate) fn kind(&self) -> &ParameterKind<'db> {
++    pub fn kind(&self) -> &ParameterKind<'db> {
+         &self.kind
+     }
+ 
+     /// Whether or not the type of this parameter should be displayed.
+-    pub(crate) fn should_annotation_be_displayed(&self) -> bool {
++    pub fn should_annotation_be_displayed(&self) -> bool {
+         !self.inferred_annotation
+     }
+ 
+     /// Name of the parameter (if it has one).
+-    pub(crate) fn name(&self) -> Option<&ast::name::Name> {
++    pub fn name(&self) -> Option<&ast::name::Name> {
+         match &self.kind {
+             ParameterKind::PositionalOnly { name, .. } => name.as_ref(),
+             ParameterKind::PositionalOrKeyword { name, .. } => Some(name),
+@@ -6492,7 +6492,7 @@ impl<'db> Parameter<'db> {
+     }
+ 
+     /// Returns whether this parameter has a default without inferring its type.
+-    pub(crate) fn has_default(&self) -> bool {
++    pub fn has_default(&self) -> bool {
+         self.default().is_some()
+     }
+ 
+diff --git a/crates/ty_python_semantic/src/types/subclass_of.rs b/crates/ty_python_semantic/src/types/subclass_of.rs
+index 813cfcf5bf..feddc23150 100644
+--- a/crates/ty_python_semantic/src/types/subclass_of.rs
++++ b/crates/ty_python_semantic/src/types/subclass_of.rs
+@@ -149,7 +149,7 @@ impl<'db> SubclassOfType<'db> {
+     }
+ 
+     /// Return the inner [`SubclassOfInner`] value wrapped by this `SubclassOfType`.
+-    pub(crate) const fn subclass_of(self) -> SubclassOfInner<'db> {
++    pub const fn subclass_of(self) -> SubclassOfInner<'db> {
+         self.subclass_of
+     }
+ 
+@@ -532,7 +532,7 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
+ /// `ClassBase::Protocol` and `ClassBase::Generic` special-form variants (`type[Protocol]` and
+ /// `type[Generic]` are not valid types).
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+-pub(crate) enum SubclassOfInner<'db> {
++pub enum SubclassOfInner<'db> {
+     Class(ClassType<'db>),
+     Dynamic(DynamicType<'db>),
+     Protocol(ProtocolInstanceType<'db>),
+diff --git a/crates/ty_python_semantic/src/types/tuple.rs b/crates/ty_python_semantic/src/types/tuple.rs
+index ca3335c663..00037dbec2 100644
+--- a/crates/ty_python_semantic/src/types/tuple.rs
++++ b/crates/ty_python_semantic/src/types/tuple.rs
+@@ -2436,7 +2436,7 @@ impl<T, V> Tuple<T, V> {
+     }
+ 
+     /// Returns the inner fixed-length tuple if this is a `Tuple::Fixed` variant.
+-    pub(crate) fn as_fixed_length(&self) -> Option<&FixedLengthTuple<T>> {
++    pub fn as_fixed_length(&self) -> Option<&FixedLengthTuple<T>> {
+         match self {
+             Tuple::Fixed(tuple) => Some(tuple),
+             Tuple::Variable(_) => None,
+@@ -2452,7 +2452,7 @@ impl<T, V> Tuple<T, V> {
+     }
+ 
+     /// Returns an iterator of all of the fixed-length element types of this tuple.
+-    pub(crate) fn fixed_elements(&self) -> impl ExactSizeIterator<Item = &T> + '_ {
++    pub fn fixed_elements(&self) -> impl ExactSizeIterator<Item = &T> + '_ {
+         match self {
+             Tuple::Fixed(tuple) => Either::Left(tuple.all_elements().iter()),
+             Tuple::Variable(tuple) => Either::Right(tuple.fixed_elements()),
+@@ -2495,7 +2495,7 @@ impl<'db> Tuple<Type<'db>, VariableSegment<'db>> {
+         ))
+     }
+ 
+-    pub(crate) fn homogeneous_element_type(
++    pub fn homogeneous_element_type(
+         &self,
+         db: &'db dyn Db,
+         env: &ProgramEnvironment<'db>,
+diff --git a/crates/ty_python_semantic/src/types/type_alias.rs b/crates/ty_python_semantic/src/types/type_alias.rs
+index 8778306301..b71b4f45ca 100644
+--- a/crates/ty_python_semantic/src/types/type_alias.rs
++++ b/crates/ty_python_semantic/src/types/type_alias.rs
+@@ -555,14 +555,14 @@ impl<'db> TypeAliasType<'db> {
+         }
+     }
+ 
+-    pub(crate) fn name(self, db: &'db dyn Db) -> &'db str {
++    pub fn name(self, db: &'db dyn Db) -> &'db str {
+         match self {
+             TypeAliasType::PEP695(type_alias) => type_alias.name(db),
+             TypeAliasType::ManualPEP695(type_alias) => type_alias.name(db),
+         }
+     }
+ 
+-    pub(crate) fn definition(self, db: &'db dyn Db) -> Definition<'db> {
++    pub fn definition(self, db: &'db dyn Db) -> Definition<'db> {
+         match self {
+             TypeAliasType::PEP695(type_alias) => type_alias.definition(db),
+             TypeAliasType::ManualPEP695(type_alias) => type_alias.definition(db),
+diff --git a/crates/ty_python_semantic/src/types/typed_dict.rs b/crates/ty_python_semantic/src/types/typed_dict.rs
+index 3f9fe2cb58..947dc1e338 100644
+--- a/crates/ty_python_semantic/src/types/typed_dict.rs
++++ b/crates/ty_python_semantic/src/types/typed_dict.rs
+@@ -261,7 +261,7 @@ impl<'db> TypedDictType<'db> {
+         }
+     }
+ 
+-    pub(crate) fn defining_class(self) -> Option<ClassType<'db>> {
++    pub fn defining_class(self) -> Option<ClassType<'db>> {
+         match self {
+             Self::Class(defining_class) => Some(defining_class),
+             Self::Synthesized(_) => None,
+diff --git a/crates/ty_python_semantic/src/types/typevar.rs b/crates/ty_python_semantic/src/types/typevar.rs
+index e427c5f80c..92c87b99ac 100644
+--- a/crates/ty_python_semantic/src/types/typevar.rs
++++ b/crates/ty_python_semantic/src/types/typevar.rs
+@@ -317,7 +317,7 @@ impl<'db> TypeVarInstance<'db> {
+         )
+     }
+ 
+-    pub(crate) fn name(self, db: &'db dyn Db) -> &'db Name {
++    pub fn name(self, db: &'db dyn Db) -> &'db Name {
+         self.identity(db).name(db)
+     }
+ 

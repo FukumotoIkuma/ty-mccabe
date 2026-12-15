@@ -118,7 +118,7 @@ ty が呼ぶ先を答えない所は、辺にしない。そこへ移した分�
 
 ## 9. ty・ruff に当てるパッチ
 
-ty・ruff の中にすでにある関数の可視性を上げる（`pub` にする）だけのパッチ（`patches/ty.patch`）を、Cargo.toml の rev の ruff に当てて使う（`scripts/prepare_ty.py` が `vendor/ruff` に用意し、Cargo.toml の `[patch]` がそこを使う）。関数の中身・型・キャッシュ・推論の進み方は変えない。
+ty・ruff の中にすでにある関数の可視性を上げる（`pub` にする）だけのパッチ（`patches/ty.patch`）を、Cargo.toml の rev の ruff に当てて使う（`scripts/prepare_ty.py` が `vendor/ruff` に用意し、Cargo.toml の `[patch]` がそこを使う）。関数の中身・型・キャッシュ・推論の進み方は変えない。外へ返せない型（`ProtocolClass`）を返す関数は、その型の可視性も上げる（関数は足さない。呼ぶ側が `*` でクラスの型を取る）。
 
 | 関数 | 何に使うか |
 |---|---|
@@ -127,6 +127,81 @@ ty・ruff の中にすでにある関数の可視性を上げる（`pub` にす�
 | ty の `class_pattern_positional_sources`・`ClassPatternPositionalSource`（と、それを含むモジュール `match_pattern`） | クラスのパターンが位置で読む属性 |
 | ty の `binding_type` | クラスの本体で代入したメンバーの関数・property |
 | ty の `Type::to_instance_approximation` | Protocol を満たすかを聞く、クラスのインスタンスの型 |
+| ty の `Type::static_member`・`Type::module_literal` | ty-types（10）の `--names` が、モジュールの中の点でつないだ名前を、ty のメンバーの解決で引く（モジュールの型を作る） |
+| ty の `Type::in_type_expression`・`InferenceFlags`（と、再エクスポートする `types`） | ty-types（10）の `--names` の `annotation` が、名前を型の式として読んだ答えを出す（値の型からは `Annotated`・別名・`NewType` の意味が分からない）。`in_type_expression` の可視性を上げ、`InferenceFlags` を pub にして `types` から再エクスポートするだけ |
 | ty の `mro_member_definitions` | Protocol を満たすクラスで、継承の順で選ばれるメンバー |
+| ty の `ClassLiteral::iter_mro`・`ClassBase::into_class`（と、それを返す `MroIterator`・`mro` モジュール） | ty-types（10）が、クラスの欄を継承の順（MRO）で集める（基底の本体の注釈のある名前） |
+| ty の `ProtocolInstanceType::class_origin`・`ProtocolClass`（と、それを含むモジュール `protocol_class`）・`materialization_kind`、`BoundMethodType::function`・`self_instance`、`FunctionType::overloads_and_implementation`・`OverloadLiteral::definition` | ty-types（10）が、プロトコルのクラス、束縛メソッドの関数と受け手、overload の宣言を読む |
+| ty の型の enum（`Type`・`ClassLiteral`・`ClassType`・`GenericAlias`・`LiteralValueTypeKind` など）・`Signature`・`Parameter`・`Parameters`・`PlaceAndQualifiers` と、それらの関数・フィールド（`signature`・`last_definition_signature`・`class_member`・`instance_member`・`explicit_bases`・`body_scope`・`defining_class`・`enum_class` など。一覧は `patches/ty.patch`） | ty-types（10）が型の木と宣言を読む。型・関数・フィールドの可視性を上げ、`types` から再エクスポートするだけ |
 
 ty の版を上げてパッチが当たらなければ、版の追従は PR を開いて止まり、人がパッチを直す。
+
+## 10. ty-types（型の木の JSON）
+
+`ty-types [--module <完全なモジュール名>]… [--expressions <JSON のファイル>] [--only <JSON のファイル>] [--names <JSON のファイル>] <ファイル…>` は、ty の型を構造のまま JSON で出す。プロジェクトの根は今のディレクトリ（ty-mccabe と同じく、ty の設定と仮想環境を読む）。
+出すファイルの名前は、今のディレクトリからのパス。`--module` は何回でも書け、ファイルのパスと混ぜてよい。標準出力に JSON を 1 つ出す。
+
+`ty-types --serve` は常駐する。ty のデータベースを 1 つ作り、標準入力から 1 行に 1 つの問い（`{"files": […], "modules": […], "expressions": {…}, "only": {…}, "names": {…}}`。どれも省ける。`expressions`・`only`・`names` は、ファイルのパスでなく中身そのもの）を読み、標準出力に 1 行に 1 つの答えを書いて flush する。答えは 1 回の出力と同じ形。問いが読めない・形が違うときは `{"error": "…"}` を 1 行返して続ける。入力が閉じたら終了コード 0 で終わる。1 回の起動と常駐は、答えを作る処理を共有する。使う側は名前を 1 つ引いた答えを見てから次の名前を決めるので、起動ごとにデータベースを作らない。
+
+`--expressions <JSON のファイル>` は、式の型を出すファイルと位置を指す。JSON は `{"<ファイル>": [[<開始>, <終了>], …]}`（バイト位置。`<ファイル>` は引数に渡すのと同じ字）。そのファイルの、位置が一致する式だけを `expressions` に出す。一致する式が無い位置は出さない。`--expressions` に在って引数に無いファイルは、引数に渡したのと同じに読む。`--expressions` に無いファイルは `expressions` の鍵を出さない（既定で式は出さない）。聞かれていない式の型は、ty に問い合わせない。
+
+`--only <JSON のファイル>` は、関数・クラスを出す名前を指す。JSON は `{"files": {"<ファイル>": ["<qualname>", …]}, "modules": {"<モジュール名>": ["<qualname>", …]}}`。そのファイル・モジュールは、挙げた qualname の関数・クラスだけを `functions`・`classes` に出す（ファイルに無い qualname は出さない）。挙げていない定義の型は推論しない（`class_mro` も、出した木と出したクラスの分だけ）。`--only` に在って引数に無いファイル・モジュールは、引数に渡したのと同じに読む。`--only` に無いファイル・モジュールは、今と同じに全部出す。
+
+`--names <JSON のファイル>` は、モジュールの中の点でつないだ名前（`A.b`）が指す物を聞く。JSON は `{"<モジュール名>": ["<qualname>", …]}`。出力の最上位に `"names": {"<モジュール名>": {"<qualname>": <答え> | null}}` を足す（`--names` が無ければ鍵ごと出さない）。モジュールは `--module` と同じに ty のモジュールの解決で解く（ファイルを持たない名前空間のパッケージは解けないので、その中の名前は全部 `null`）。名前の部分は先頭から、ty の型のメンバーとして 1 つずつ引く。途中がモジュールなら `Type::static_member`、途中がクラスなら `ClassLiteral::class_member`（そのクラス自身の MRO の定義だけ。メタクラスの属性と `__getattr__` の答えには落ちない）。途中で無い・未束縛なら `null`。
+
+答えは `{"type": <型の木>}` に、指す物によって次を足す。名前を型の注釈として使ったときに意味する型は `"annotation": <型の木>` を足す（`x: 名前` の `x` の型。ty が型の式として読んだ答えで、`Annotated[T, …]` は T、`type` の別名は別名の節、`NewType` は newtype の節、クラスはそのインスタンス）。型として使えない名前（関数・モジュール・普通の値）は鍵を出さない。関数（メソッドを含む。クラスから引いた束縛前の関数も）は `"function"`（`name` は関数の完全な名前、ほかは関数の JSON の鍵と同じ）と `"file"`。クラスは `"class"`（`name` は完全な名前、ほかは `classes` の 1 件と同じ鍵）と `"file"`、そのクラスの MRO は `class_mro` に足す。モジュールは `"module"`（完全なモジュール名）。`"file"` は定義のファイルで、今のディレクトリからのパス。定義が型の定義ファイル（`.pyi`・`vendored://stdlib/…`・`-stubs` のパッケージ）に在り、ty が本物の `.py` の同じ定義を引けたら、`"source": {"file": <本物の .py のパス>, "line": <行>}` を足す（`--names` の答え・`functions`・`classes` の 1 件に足す）。引けない・もともと `.py` の定義なら鍵を出さない。引くのは ty の stub の対応付け（エディタの「定義へ移動」が使う `map_stub_definition`）で、標準ライブラリは、ty が解決できる実行環境（仮想環境の Python）の標準ライブラリが在るときだけ引ける。
+
+`--module` の名前は、ty のモジュールの解決（プロジェクトの設定・環境と同じ解決。stub が在れば stub、ty に入っている typeshed も）でファイルにし、そのファイルの関数とクラスを出す（式は出さない）。解決できない名前（ファイルを持たない名前空間のパッケージを含む）は `{"error": "unresolved"}`。`--module` のファイルも、読めないファイル・構文の誤りがあれば、ファイルの引数と同じく終了コード 2 で止まる。
+
+形:
+
+```
+{"class_mro": {"<クラスの完全な名前>": ["<基底の完全な名前>", …]},
+ "files": {"<ファイル>": {
+  "functions": {"<qualname>": {"line": 12,
+      "parameters": [{"name": "x", "kind": "positional_only|positional_or_keyword|var_positional|keyword_only|var_keyword", "has_default": false, "type": <型の木>}],
+      "result": <型の木>,
+      "decorators": [<型の木 または null>…],
+      "is_async": false,
+      "overloads": [{"parameters": [...], "result": <型の木>}…]}},
+  "classes": {"<qualname>": {"line": 3, "bases": [<型の木>], "fields": [{"name": "x", "owner": "<宣言したクラスの完全な名前>", "type": <型の木>}]}},
+  "expressions": [{"start": <バイト位置>, "end": <バイト位置>, "type": <型の木>}]（`--expressions` で聞いたファイルだけ）
+}}, "modules": {"<モジュール名>": {"file": "<ty が解決したパス>", "functions": {...}, "classes": {...}}
+  または {"error": "unresolved"}}}
+```
+
+- 関数は、ファイルの中の `def`。`parameters` は定義の文が書いた引数の並び（位置専用・普通・`*args`・キーワード専用・`**kwargs` の順。名前・種類・既定値の有無を書いた通りに出す）。`**kw: Unpack[TD]` は `var_keyword` の 1 つで、型は TD（`typed_dict`）。TD の鍵は引数として並ばない（ty は鍵を引数に開いて持つが、書かれた宣言を出す）。引数の型は注釈の型。注釈の無い引数は、ty が本体で決めた型（既定値からの推論の結果など。ty の答えのまま。注釈も既定値も無ければ Unknown）。戻り値は宣言の戻り値。
+- qualname は、クラスの中は `C.m`、関数の中は `f.<locals>.g`。同じ qualname の定義が複数（overload と実装）あるときは、ファイルで後の定義（実装）で上書きし、実装自身の宣言を書く。
+- decorators は、デコレータの式の型を上から順に並べる（`property`・`staticmethod`・`classmethod`・`overload` は、その式の型の木で分かる）。ty が型を答えないデコレータは `null` で残す（並びの位置を保つため）。
+- is_async は、`async def` なら `true`。
+- overloads は、実装の関数の overload の宣言を、ソースの順に並べる。overload が無い関数は空。形は `parameters`・`result` だけ（実装の宣言は `parameters`・`result` に入る）。
+- クラスの欄は、クラス本体の直下の `x: T` の文（注釈のある名前）を、自分から MRO の順に、基底クラスの分も足したもの（`builtins.object` は除く）。自分の欄が先で、基底の欄は本体の順。同じ名前を複数のクラスが宣言していたら、MRO で先のクラスの 1 件だけ入る。`owner` は宣言したクラスの完全な名前。型は ty がクラスのメンバーとして答える型（基底がジェネリックなら、型の引数を当てた後の型）。
+- `expressions` は、`--expressions` で聞いた位置の式のうち ty が型を答えるもの。答えない式（代入の左辺の組・生成器式の全体・注釈の添字の中の組）は出さない。位置は UTF-8 のバイト位置。
+- `class_mro` は、出した型の木に出たクラス（`class`・`literal.class`・`typed_dict`・`newtype` の節）と、`classes` のクラス自身の完全な名前ごとに、ty の MRO の順の基底の完全な名前を出す。自分と `builtins.object` は除く。型の引数は付けない。ty がクラスの基底と答えないもの（Any・動的な基底・`Protocol`・`Generic`・TypedDict の特殊形式）は名前が無いので除く。ABC の基底は ty が答える名前（`typing.Iterable`）で出る。`newtype` は、ty が `NewType` を基底の型の下位として扱うので、基底のクラスと、その MRO を並べる（基底が `float`・`complex` のときは空）。
+
+型の木（Lean 側と同じく、定数は完全な名前、引数は入れ子）:
+
+- インスタンス: `{"class": "<定義したモジュールの完全な名前>.<qualname>", "args": [...]}`。`int` は `builtins.int`、`Mapped[int]` は `<定義したモジュール>.Mapped` と args。タプルは `builtins.tuple` で、長さが決まれば `elements`、決まらなければ args に要素の共用型を 1 つ。
+- `{"none": true}`、`{"never": true}`
+- `{"type_of": <インスタンスの木>}`: クラスそのもの（`type[X]`・クラスのリテラル）。`type[X]` の X が型変数なら `{"type_of": {"typevar": "<名前>"}}`、`Any` などの動的な型なら `{"type_of": {"dynamic": "<名前>"}}`。X がプロトコルなど、それ以外なら `{"other": "SubclassOf<variant の名前>"}`（今は `SubclassOfProtocol`）
+- `{"union": [...]}`、`{"intersection": [...], "negative": [...]}`
+- `{"literal": {"kind": "int|str|bytes|bool|enum", "value": ..., "class": "<完全な名前>"}}`
+- `{"class": "builtins.str", "args": [], "literal_string": true}`: `LiteralString`
+- `{"truthiness": "truthy|falsy"}`: 真偽の判定で決まる型（`if x:` の中の x の否定に入る型。`negative` の中に出る）
+- `{"class": "<完全な名前>", "args": [...], "protocol": true}`: クラスから作った Protocol（`protocol` が付くのは Protocol のインスタンスだけ）。合成の Protocol は `{"other": "SyntheticProtocol"}`。
+- `{"newtype": "<完全な名前>", "base": <型の木>}`: `typing.NewType` の型
+- `{"bound_method": {"function": "<完全な名前>", "self": <型の木>}}`: 関数を束縛したメソッド（`c.m`）。束縛した関数でない物は `other`
+- `{"property": {"getter": <型の木> または null, "setter": <型の木>}}`: property そのもの（`C.p` のようにクラスから読んだ値）。`setter` は setter が在るときだけ鍵を出す（在れば書ける）
+- `{"callable": {"parameters": [<型の木>…] または null, "result": <型の木>}}`: 宣言が 1 つで、引数が標準の並びのときだけ引数の型を書く。それ以外は null（戻り値は宣言の戻り値の共用型）
+- `{"function": "<モジュール>.<qualname>"}`、`{"module": "<名前>"}`
+- `{"typevar": "<名前>"}`、`{"dynamic": "any|unknown|…"}`
+- `{"typed_dict": "<完全な名前>"}`、`{"alias": "<完全な名前>", "value": <型の木>}`。別名の値の中で、今開いている途中の同じ別名にもう一度当たったら、`{"alias": "<完全な名前>"}`（`value` は無い。`type J = int | list[J]` の内側の `J`）
+- どれにも当たらない物: `{"other": "<ty の enum の variant の名前>"}`。表示用の字（hover の文字列）は使わない。`KnownInstance`・`SpecialForm` など、ty の答えを型の木に写さない物もここに入る。materialize の途中のプロトコルは `{"other": "ProtocolInstance"}`。
+
+名前の出どころ: モジュールの名前は ty のモジュールの解決が答える名前。解決できないファイルは、ファイルの場所を書く。ty が作ったクラス（`type(...)`・namedtuple など）は定義の文が無いので `{"other": "DynamicClass"}`。
+
+限界（8 と同じく、ty が答える所だけを書く）:
+
+- ty は `float` の注釈を `float | int` の共用型として持つ（数の昇格）。JSON もそのまま書く。
+- 注釈の無い引数は、ty の宣言では Unknown で、本体で決めた型（既定値からの推論）は `union` の中に入る。
+- `tests/types.rs` が、この形と上の決まりを固める。
