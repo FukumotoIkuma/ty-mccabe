@@ -12,15 +12,11 @@ mod graph;
 mod units;
 
 use anyhow::{Context, Result};
-use rayon::prelude::*;
-use ruff_db::diagnostic::DiagnosticId;
-use ruff_db::files::{File, system_path_to_file};
+use ruff_db::files::File;
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_db::source::{line_index, source_text};
-use ruff_db::system::{OsSystem, SystemPathBuf};
-use ty_project::parallel::ParallelIteratorExt as _;
-use ty_project::{ProjectDatabase, ProjectMetadata, SemanticDb as _};
-use ty_python_semantic::types::check_types;
+use ty_mccabe::project;
+use ty_project::{ProjectDatabase, SemanticDb as _};
 
 use ruff_linter::rules::mccabe::rules::function_is_too_complex::get_complexity_number;
 
@@ -28,7 +24,7 @@ use crate::units::{Kind, collect_py};
 
 /// 道具が組み込んでいる ty の版（Cargo.toml の ruff のコミットが、この版の ty のもの）。プロジェクトの ty と
 /// 版がそろうことは、wheel の依存（pyproject.toml の ty==）で uv・pip が確かめる。
-const TY_VERSION: &str = "0.0.103";
+const TY_VERSION: &str = "0.0.112";
 /// 閾値の既定（ruff の C901 の max-complexity の既定と同じ）。
 const DEFAULT_THRESHOLD: u32 = 10;
 
@@ -117,15 +113,8 @@ fn run(args: Vec<String>) -> Result<bool> {
     let opts = options(args)?;
     // ty はパスを絶対パスで持つ。出すときは今のディレクトリからのパスにする
     let cwd = std::fs::canonicalize(std::env::current_dir()?)?;
-    let utf8 = |p: std::path::PathBuf| {
-        SystemPathBuf::from_path_buf(p).map_err(|p| anyhow::anyhow!("UTF-8 でないパス: {}", p.display()))
-    };
-    let project = utf8(std::path::absolute(&opts.project)?)?;
     let t = std::time::Instant::now();
-    let system = OsSystem::new(&project);
-    let mut metadata = ProjectMetadata::discover(&project, &system)?;
-    metadata.apply_configuration_files(&system)?;
-    let db = ProjectDatabase::fallible(metadata, system)?;
+    let db = project::open(&opts.project)?;
     let result = analyze(&db, &opts, &cwd, t);
     // 終わる前に ty の問い合わせの結果を捨てる手間を省く（ty の CLI と同じ）
     db.forget_storage_on_exit();
@@ -140,57 +129,22 @@ fn print_unknown(unknown: &std::collections::BTreeSet<(&str, String, String)>) {
 
 /// 分からない所が無ければ true。
 fn analyze(db: &ProjectDatabase, opts: &Options, cwd: &std::path::Path, t: std::time::Instant) -> Result<bool> {
-    let utf8 = |p: std::path::PathBuf| {
-        SystemPathBuf::from_path_buf(p).map_err(|p| anyhow::anyhow!("UTF-8 でないパス: {}", p.display()))
-    };
     let mut paths = Vec::new();
     for r in &opts.roots {
         collect_py(&std::path::absolute(r)?, &mut paths).with_context(|| r.clone())?;
     }
-    // 同じファイルを 2 度数えない（同じディレクトリを重ねて渡した・入れ子のディレクトリを渡した）
-    let mut paths = paths.into_iter().map(std::fs::canonicalize).collect::<Result<Vec<_>, _>>()?;
-    paths.sort();
-    paths.dedup();
-    let files: Vec<File> = paths
-        .iter()
-        .map(|p| system_path_to_file(db, &utf8(p.clone())?).map_err(|e| anyhow::anyhow!("{}: {e:?}", p.display())))
-        .collect::<Result<_>>()?;
+    let paths = project::canonical(paths)?;
+    let files: Vec<File> = project::files(db, &paths)?;
     let shown: Vec<String> = paths.iter().map(|p| p.strip_prefix(cwd).unwrap_or(p).display().to_string()).collect();
+    // 読めないファイル・構文の誤りのあるファイルは、数えずに通さない（型推論を先に済ませ、あとの問い合わせは読むだけにする）
+    let t_check = std::time::Instant::now();
+    eprintln!("[段階] 準備: {:.2} 秒  ファイル {}", t.elapsed().as_secs_f64(), files.len());
+    project::check_syntax(db, &files, &shown)?;
+    eprintln!("[段階] 型推論: {:.2} 秒", t_check.elapsed().as_secs_f64());
     let modules: Vec<ParsedModuleRef> =
         files.iter().map(|f| parsed_module(db, db.program_file(*f).python_file(db)).load(db)).collect();
-    // 読めないファイル・構文の誤りのあるファイルは、数えずに通さない（ty は読めなければ空の文として扱う）
-    let mut texts = Vec::new();
-    for (fi, file) in files.iter().enumerate() {
-        let source = source_text(db, *file);
-        if let Some(e) = source.read_error() {
-            anyhow::bail!("{}: 読めない: {e}", shown[fi]);
-        }
-        if let Some(e) = modules[fi].errors().first() {
-            anyhow::bail!("{}: 構文の誤り: {}", shown[fi], e.error);
-        }
-        texts.push(source);
-    }
+    let texts: Vec<_> = files.iter().map(|f| source_text(db, *f)).collect();
     let lines: Vec<_> = files.iter().map(|f| line_index(db, *f)).collect();
-    eprintln!("[段階] 準備: {:.2} 秒  ファイル {}", t.elapsed().as_secs_f64(), files.len());
-
-    // 型推論を先に済ませる。ty check と同じく、ファイルを rayon で並べ、ジョブごとに ty のデータベースを複製して
-    // check_types を呼ぶ（ty_project の map_with_db）。あとの問い合わせは、推論の結果を読むだけになる
-    // ty が見つけた構文の誤り（同じ名前の引数など、構文解析の後で見つかるもの）のあるファイルも、数えずに通さない
-    let t = std::time::Instant::now();
-    let syntax_errors: Vec<Option<String>> = files
-        .par_iter()
-        .map_with_db(db, |db, file| {
-            let diagnostics = check_types(db, db.program_file(*file));
-            let error = diagnostics.iter().find(|d| d.id() == DiagnosticId::InvalidSyntax);
-            error.map(|d| d.concise_message().to_string())
-        })
-        .collect();
-    for (fi, error) in syntax_errors.iter().enumerate() {
-        if let Some(message) = error {
-            anyhow::bail!("{}: 構文の誤り: {message}", shown[fi]);
-        }
-    }
-    eprintln!("[段階] 型推論: {:.2} 秒", t.elapsed().as_secs_f64());
     let t = std::time::Instant::now();
     let mut units = units::collect(db, &files, &modules, &shown, &lines);
     eprintln!("[段階] 単位: {:.2} 秒  単位 {}", t.elapsed().as_secs_f64(), units.len());

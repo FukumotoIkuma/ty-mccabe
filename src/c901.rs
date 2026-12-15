@@ -7,13 +7,16 @@ use ruff_linter::linter::{ParseSource, lint_only};
 use ruff_linter::registry::Rule;
 use ruff_linter::settings::{LinterSettings, flags};
 use ruff_linter::source_kind::SourceKind;
-use ruff_python_ast::{ModModule, PySourceType};
+use ruff_python_ast::{ModModule, PySourceType, PythonVersion};
 use ruff_python_parser::Parsed;
 
+/// ruff 0.0.112 の `LinterSettings::for_rules` はテスト専用（`cfg(test)`）になったので、同じ設定を公開の欄で組む。
 pub fn settings() -> LinterSettings {
     LinterSettings {
         mccabe: ruff_linter::rules::mccabe::settings::Settings { max_complexity: 0 },
-        ..LinterSettings::for_rules(vec![Rule::ComplexStructure])
+        rules: [Rule::ComplexStructure].into_iter().collect(),
+        unresolved_target_version: PythonVersion::latest().into(),
+        ..LinterSettings::default()
     }
 }
 
