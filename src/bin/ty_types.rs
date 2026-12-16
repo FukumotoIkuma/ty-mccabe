@@ -20,17 +20,20 @@ use serde_json::{Map, Value, json};
 use ty_module_resolver::{Module, ModuleName, file_to_module, resolve_module_confident};
 use ty_project::{Db as _, ProjectDatabase, SemanticDb as _};
 use ty_python_core::definition::{Definition, DefinitionKind};
-use ty_python_core::global_scope;
 use ty_python_core::program_file::ProgramFile;
 use ty_python_core::scope::{NodeWithScopeKind, ScopeId};
 use ty_python_core::semantic_index;
+use ty_python_core::{global_scope, place_table};
 use ty_python_semantic::types::KnownClass;
 use ty_python_semantic::types::{
     CallableType, ClassLiteral, ClassType, DynamicType, FunctionType, InferenceFlags, LiteralValueType,
     LiteralValueTypeKind, MemberLookupPolicy, NominalInstanceType, Parameter, ParameterKind, ParametersKind,
     ProtocolInstanceType, Signature, SubclassOfInner, Type, TypeAliasType, binding_type, infer_definition_types,
 };
-use ty_python_semantic::{HasDefinition, HasType, ResolvedDefinition, SemanticModel, map_stub_definition};
+use ty_python_semantic::{
+    HasDefinition, HasType, ImportAliasResolution, ResolvedDefinition, SemanticModel, definitions_for_imported_symbol,
+    map_stub_definition,
+};
 
 use ty_mccabe::project;
 
@@ -341,7 +344,59 @@ fn named_member<'db>(db: &'db ProjectDatabase, cwd: &Path, module: Module<'db>, 
             _ => ty.static_member(db, &env, part).ignore_possibly_undefined()?,
         };
     }
-    Some(answer_json(db, cwd, &model, global_scope(db, program_file), ty))
+    let mut answer = answer_json(db, cwd, &model, global_scope(db, program_file), ty);
+    let is_value = ["function", "class", "module"].iter().all(|key| answer.get(key).is_none());
+    if is_value && !qualname.contains('.') {
+        answer["definitions"] = Value::Array(value_definitions(db, &model, module, qualname));
+    }
+    Some(answer)
+}
+
+/// モジュールの値（関数・クラス・モジュールでない名前）を定義した文の、モジュールの完全な名前と名前。`from x import y`・
+/// `from x import *` は、ty の「定義へ移動」と同じ処理（`definitions_for_imported_symbol`）で元の定義までたどる。
+/// 条件で定義が分かれる名前は、全部の定義を並べる（同じ物は 1 つ）。
+/// Why not: 値の型からは定義の場所が分からない（`decimal.ROUND_DOWN` の型は字のリテラル）。
+fn value_definitions<'db>(
+    db: &'db ProjectDatabase,
+    model: &SemanticModel<'db>,
+    module: Module<'db>,
+    name: &str,
+) -> Vec<Value> {
+    let Some(resolution) = model.definitions_for_module_global(module, name) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Value> = Vec::new();
+    for &definition in resolution.definitions() {
+        let program_file = definition.program_file(db);
+        let parsed = parsed_module(db, program_file.python_file(db)).load(db);
+        let file_model = SemanticModel::new(db, program_file);
+        let resolved = match definition.kind(db) {
+            DefinitionKind::ImportFrom(import) => definitions_for_imported_symbol(
+                &file_model,
+                import.import(&parsed),
+                import.alias(&parsed).name.as_str(),
+                ImportAliasResolution::ResolveAliases,
+            ),
+            DefinitionKind::StarImport(star) => definitions_for_imported_symbol(
+                &file_model,
+                star.import(&parsed),
+                name,
+                ImportAliasResolution::ResolveAliases,
+            ),
+            _ => vec![ResolvedDefinition::Definition(definition)],
+        };
+        for found in resolved {
+            if let ResolvedDefinition::Definition(found) = found {
+                // Why not `Definition::name`: 注釈付きの代入・Enum のメンバーなどの種類では名前を返さない。
+                let defined = place_table(db, found.scope(db)).place(found.place(db)).to_string();
+                let entry = json!({"module": module_name(db, found.program_file(db)), "name": defined});
+                if !out.contains(&entry) {
+                    out.push(entry);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// 名前が指す物の答え。`type` は値の型の木。`annotation` は、その名前を型の注釈として使ったときの型の木（型として使えない物は鍵を出さない）。
