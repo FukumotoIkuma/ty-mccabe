@@ -930,6 +930,32 @@ fn names_class_and_function_imported_under_another_module_keep_the_defining_name
 }
 
 #[test]
+fn names_value_is_traced_through_imports_to_the_statement_that_defines_it() {
+    let dir = project(&[
+        ("v.py", "LIMIT: int = 3\nRATE = 0.1\n"),
+        ("w.py", "from v import LIMIT as CAP\nfrom v import *\nOWN = CAP\n"),
+    ]);
+    let out = run_names(dir.path(), json!({"w": ["CAP", "RATE", "OWN"], "decimal": ["ROUND_DOWN"]}), &["v.py", "w.py"]);
+    let all = output_json(&out);
+    let w = &all["names"]["w"];
+    assert_eq!(w["CAP"]["definitions"], json!([{"module": "v", "name": "LIMIT"}]), "{w}");
+    assert_eq!(w["RATE"]["definitions"], json!([{"module": "v", "name": "RATE"}]), "{w}");
+    assert_eq!(w["OWN"]["definitions"], json!([{"module": "w", "name": "OWN"}]), "{w}");
+    let typeshed = &all["names"]["decimal"]["ROUND_DOWN"];
+    assert_eq!(typeshed["definitions"], json!([{"module": "_decimal", "name": "ROUND_DOWN"}]), "{typeshed}");
+}
+
+#[test]
+fn names_function_class_and_module_have_no_definitions_key() {
+    let dir = project(&[]);
+    let out = run_names(dir.path(), json!({"os": ["path", "getcwd"], "decimal": ["Decimal"]}), &[]);
+    let all = output_json(&out);
+    for answer in [&all["names"]["os"]["path"], &all["names"]["os"]["getcwd"], &all["names"]["decimal"]["Decimal"]] {
+        assert!(answer.get("definitions").is_none(), "{answer}");
+    }
+}
+
+#[test]
 fn names_of_an_unresolved_module_are_all_null() {
     let dir = project(&[]);
     let out = run_names(dir.path(), json!({"no.such.module": ["a", "b.c"]}), &[]);
