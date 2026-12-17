@@ -38,18 +38,20 @@ use ty_python_semantic::{
 use ty_mccabe::project;
 
 const USAGE: &str = "\
-使い方: ty-types [--module <完全なモジュール名>]… [--expressions <JSON のファイル>] [--only <JSON のファイル>] [--names <JSON のファイル>] <ファイル…>
+使い方: ty-types [--module <完全なモジュール名>]… [--expressions <JSON のファイル>] [--only <JSON のファイル>] [--names <JSON のファイル>] [--implementers <JSON のファイル>] <ファイル…>
         ty-types --serve
 
 ty のプロジェクトの根は今のディレクトリ。標準出力に JSON を 1 つ出す（形は docs/design.md の 10）。
 --serve は常駐する。標準入力から 1 行に 1 つの問い（JSON）を読み、標準出力に 1 行に 1 つの答えを書いて flush する。入力が閉じたら終わる。
-問いの形は {\"files\": […], \"modules\": […], \"expressions\": {…}, \"only\": {…}, \"names\": {…}}（どれも省ける。中身をそのまま入れる）。
+問いの形は {\"files\": […], \"modules\": […], \"expressions\": {…}, \"only\": {…}, \"names\": {…}, \"implementers\": {…}}（どれも省ける。中身をそのまま入れる）。
 問いが読めないときは {\"error\": …} を 1 行返して続ける。
 ファイルの名前は今のディレクトリからのパスで出す。--module は何回でも書け、ファイルのパスと混ぜてよい。
 --expressions の JSON は {\"<ファイル>\": [[開始, 終了], …]}（バイト位置）。そのファイルの、位置が一致する式だけを出す。
 --only の JSON は {\"files\": {\"<ファイル>\": [\"<qualname>\", …]}, \"modules\": {\"<モジュール名>\": [\"<qualname>\", …]}}。
 そのファイル・モジュールは、挙げた関数・クラスだけを出す（無い名前は出さない）。
 --names の JSON は {\"<モジュール名>\": [\"<A.b>\", …]}。モジュールの中の点でつないだ名前が指す物を、`names` に出す（無ければ null）。
+--implementers の JSON は {\"protocols\": {\"<モジュール名>\": [\"<qualname>\", …]}, \"files\": [\"<ファイル>\", …]}。
+Protocol のクラスごとに、ファイルのクラスのうちインスタンスを代入できるクラスを `implementers` に出す（Protocol でなければ null）。
 ";
 
 thread_local! {
@@ -179,6 +181,8 @@ fn answer(db: &ProjectDatabase, cwd: &Path, question: &Question) -> Result<Value
     }
     // 名前の答えも、クラスの MRO を書き留める（MRO は下の取り出しより前に書く）
     let names_out = question.names.as_ref().map(|names| names_json(db, cwd, names));
+    let implementers_out =
+        question.implementers.as_ref().map(|implementers| implementers_json(db, implementers)).transpose()?;
     // 木を組むときに書き留めたクラスの MRO（木を組み終えた後に出す。出す前に空にする）
     let class_mro: Map<String, Value> = CLASS_MRO
         .with(|mro| std::mem::take(&mut *mro.borrow_mut()))
@@ -188,6 +192,9 @@ fn answer(db: &ProjectDatabase, cwd: &Path, question: &Question) -> Result<Value
     let mut report = json!({"class_mro": class_mro, "files": out, "modules": module_out});
     if let Some(names_out) = names_out {
         report["names"] = names_out;
+    }
+    if let Some(implementers_out) = implementers_out {
+        report["implementers"] = implementers_out;
     }
     Ok(report)
 }
@@ -203,6 +210,15 @@ struct Question {
     expressions: BTreeMap<String, Vec<(u32, u32)>>,
     only: OnlyQuestion,
     names: Option<BTreeMap<String, Vec<String>>>,
+    implementers: Option<ImplementersQuestion>,
+}
+
+/// `implementers` の中身（Protocol のクラスのモジュールごとの qualname と、代入できるクラスを探すファイル）。
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct ImplementersQuestion {
+    protocols: BTreeMap<String, Vec<String>>,
+    files: Vec<String>,
 }
 
 /// `only` の中身（`files` と `modules` の名前ごとの qualname）。
@@ -215,13 +231,14 @@ struct OnlyQuestion {
 
 /// コマンドの引数から問いを作る。`--expressions`・`--only`・`--names` の JSON のファイルは、中身を読んで `Question` に入れる。
 fn question_from_args(args: &[String]) -> Result<Question> {
-    let Args { files, modules, expressions, only, names } = split_args(args)?;
+    let Args { files, modules, expressions, only, names, implementers } = split_args(args)?;
     Ok(Question {
         files,
         modules,
         expressions: read_json(expressions, "--expressions")?.unwrap_or_default(),
         only: read_json(only, "--only")?.unwrap_or_default(),
         names: read_json(names, "--names")?,
+        implementers: read_json(implementers, "--implementers")?,
     })
 }
 
@@ -241,6 +258,7 @@ struct Args {
     expressions: Option<String>,
     only: Option<String>,
     names: Option<String>,
+    implementers: Option<String>,
 }
 
 /// 引数を分ける。`--module` の後に名前が、`--expressions`・`--only` の後に JSON のファイルが無ければ使い方の誤り。
@@ -250,6 +268,7 @@ fn split_args(args: &[String]) -> Result<Args> {
     let mut expressions = None;
     let mut only = None;
     let mut names = None;
+    let mut implementers = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         if arg == "--module" {
@@ -272,11 +291,16 @@ fn split_args(args: &[String]) -> Result<Args> {
                 bail!("--names の後に JSON のファイルが要る");
             };
             names = Some(file.clone());
+        } else if arg == "--implementers" {
+            let Some(file) = rest.next() else {
+                bail!("--implementers の後に JSON のファイルが要る");
+            };
+            implementers = Some(file.clone());
         } else {
             files.push(arg.clone());
         }
     }
-    Ok(Args { files, modules, expressions, only, names })
+    Ok(Args { files, modules, expressions, only, names, implementers })
 }
 
 /// `--only` で挙げた、ファイル（正規の絶対パス）・モジュールごとの qualname の集まり。
@@ -327,15 +351,92 @@ fn names_json(db: &ProjectDatabase, cwd: &Path, names: &BTreeMap<String, Vec<Str
     Value::Object(out)
 }
 
-/// モジュールの中の点でつないだ名前（`A.b`）の答え。モジュールの型から、名前の部分を先頭から 1 つずつ ty のメンバーとして引く。
-/// 途中がクラスなら、そのクラス自身の MRO（クラスの本体・継承した定義）から引く。途中で無い・未束縛の部分があれば `None`。
-/// Why not: クラスの型に `static_member` を使うと、メタクラス（`type`）の属性・`__getattr__` の答えに落ちる。
+/// `implementers` の答え（`{"<モジュール名>": {"<qualname>": [クラスの完全な名前…] または null}}`）。名前は `--names` と同じに引き、
+/// Protocol のクラスでない・引けない名前は `null`。ファイルのクラス（関数の中の物も）のうち、インスタンスを Protocol のインスタンスに
+/// 代入できると ty が答えたクラスを、ファイルの順・定義の順に並べる。Protocol のクラス自身と、ほかの Protocol のクラスは並べない
+/// （インスタンスを作れない）。並べたクラスの MRO は `class_mro` に足す。
+fn implementers_json(db: &ProjectDatabase, question: &ImplementersQuestion) -> Result<Value> {
+    let paths = project::canonical(question.files.iter().map(std::path::absolute).collect::<std::io::Result<_>>()?)?;
+    let files = project::files(db, &paths)?;
+    let mut classes = Vec::new();
+    for file in &files {
+        let program_file = db.program_file(*file);
+        let model = SemanticModel::new(db, program_file);
+        let env = model.program_environment();
+        let module = parsed_module(db, program_file.python_file(db)).load(db);
+        for scope in semantic_index(db, program_file).scope_ids() {
+            let Some(class) = scope.node(db).as_class() else {
+                continue;
+            };
+            let class_ty = binding_type(db, class.node(&module).definition(&model));
+            let (Type::ClassLiteral(literal), Some(instance)) =
+                (class_ty, class_ty.to_instance_approximation(db, &env))
+            else {
+                continue;
+            };
+            if !matches!(instance, Type::ProtocolInstance(_)) {
+                classes.push((literal, instance, env.clone()));
+            }
+        }
+    }
+    let mut out = Map::new();
+    for (module_name, qualnames) in &question.protocols {
+        let module = resolve_module_named(db, module_name);
+        let answers: Map<String, Value> = qualnames
+            .iter()
+            .map(|qualname| {
+                let protocol = module.and_then(|module| protocol_instance(db, module, qualname));
+                let answer = protocol.map_or(Value::Null, |protocol| {
+                    let names: Vec<String> = classes
+                        .iter()
+                        .filter(|(_, instance, env)| instance.is_assignable_to(db, env, protocol))
+                        .filter_map(|(literal, _, _)| remember_class(db, *literal))
+                        .collect();
+                    json!(names)
+                });
+                (qualname.clone(), answer)
+            })
+            .collect();
+        out.insert(module_name.clone(), Value::Object(answers));
+    }
+    Ok(Value::Object(out))
+}
+
+/// モジュールの中の名前（`--names` と同じ引き方）が Protocol のクラスなら、そのインスタンスの型。
+fn protocol_instance<'db>(db: &'db ProjectDatabase, module: Module<'db>, qualname: &str) -> Option<Type<'db>> {
+    let model = SemanticModel::new(db, db.program_file(module.file(db)?));
+    let ty = member_type(db, &model, module, qualname)?;
+    let Type::ClassLiteral(_) = ty else {
+        return None;
+    };
+    ty.to_instance_approximation(db, &model.program_environment())
+        .filter(|instance| matches!(instance, Type::ProtocolInstance(_)))
+}
+
+/// モジュールの中の点でつないだ名前（`A.b`）の答え（名前は `member_type` で引く）。引けなければ `None`。
 fn named_member<'db>(db: &'db ProjectDatabase, cwd: &Path, module: Module<'db>, qualname: &str) -> Option<Value> {
-    let file = module.file(db)?;
-    let program_file = db.program_file(file);
+    let program_file = db.program_file(module.file(db)?);
     let model = SemanticModel::new(db, program_file);
+    let ty = member_type(db, &model, module, qualname)?;
+    let mut answer = answer_json(db, cwd, &model, global_scope(db, program_file), ty);
+    let is_value = ["function", "class", "module"].iter().all(|key| answer.get(key).is_none());
+    if is_value && !qualname.contains('.') {
+        answer["definitions"] = Value::Array(value_definitions(db, &model, module, qualname));
+    }
+    Some(answer)
+}
+
+/// モジュールの中の点でつないだ名前の型。モジュールの型から、名前の部分を先頭から 1 つずつ ty のメンバーとして引く。途中がクラスなら、
+/// そのクラス自身の MRO（クラスの本体・継承した定義）から引く。途中で無い・未束縛の部分があれば `None`。
+/// Why not: クラスの型に `static_member` を使うと、メタクラス（`type`）の属性・`__getattr__` の答えに落ちる。
+fn member_type<'db>(
+    db: &'db ProjectDatabase,
+    model: &SemanticModel<'db>,
+    module: Module<'db>,
+    qualname: &str,
+) -> Option<Type<'db>> {
     let env = model.program_environment();
-    let mut ty = Type::module_literal(db, program_file, module);
+    let mut ty = Type::module_literal(db, model.program_file(), module);
     for part in qualname.split('.') {
         ty = match ty {
             Type::ClassLiteral(class) => {
@@ -344,12 +445,7 @@ fn named_member<'db>(db: &'db ProjectDatabase, cwd: &Path, module: Module<'db>, 
             _ => ty.static_member(db, &env, part).ignore_possibly_undefined()?,
         };
     }
-    let mut answer = answer_json(db, cwd, &model, global_scope(db, program_file), ty);
-    let is_value = ["function", "class", "module"].iter().all(|key| answer.get(key).is_none());
-    if is_value && !qualname.contains('.') {
-        answer["definitions"] = Value::Array(value_definitions(db, &model, module, qualname));
-    }
-    Some(answer)
+    Some(ty)
 }
 
 /// モジュールの値（関数・クラス・モジュールでない名前）を定義した文の、モジュールの完全な名前と名前。`from x import y`・

@@ -51,7 +51,7 @@ ty-mccabe --all <ty のプロジェクトの根> <調べるディレクトリ>..
 ty-mccabe --explain 'pkg/a.py:12 run' <根> <ディレクトリ>...       # その単位の数に入れた単位と分岐の数
 ```
 
-ty の型を JSON で出す `ty-types [--module <完全なモジュール名>]… [--expressions <JSON のファイル>] [--only <JSON のファイル>] [--names <JSON のファイル>] <ファイル…>` もある（関数の引数・戻り値・デコレータ・overload、クラスの欄と基底、クラスの MRO（`class_mro`）を、ty の型の構造のまま出す。式の型は `--expressions` で聞いた位置の分だけ出す。`--module` は、ファイルを持たない名前（標準ライブラリや site-packages のモジュール）の関数・クラスも出す。`--only` は、挙げた関数・クラスの名前だけを出す（大きいモジュールを全部出さないため）。`--names` は、モジュールの中の名前（`Field`・`Session.get`・`os.path`）が指す物（関数・クラス・モジュール・それ以外）を、別のモジュールから import した名前も含めて出す（`names`。形は `docs/design.md` の 10）。名前を型の注釈として使ったときの型（`annotation`。`Annotated[T, …]` は T、別名・`NewType`・`Union` も）も出す。`--serve` を付けると常駐し、標準入力から 1 行に 1 つの問い（同じ中身の JSON）を読んで、1 行に 1 つの答えを返す（ty のデータベースは 1 つだけ作る）。定義が `.pyi` のときは、ty が引ける本物の `.py` の位置を `source`（`{"file", "line"}`）に出す。
+ty の型を JSON で出す `ty-types [--module <完全なモジュール名>]… [--expressions <JSON のファイル>] [--only <JSON のファイル>] [--names <JSON のファイル>] [--implementers <JSON のファイル>] <ファイル…>` もある（関数の引数・戻り値・デコレータ・overload、クラスの欄と基底、クラスの MRO（`class_mro`）を、ty の型の構造のまま出す。式の型は `--expressions` で聞いた位置の分だけ出す。`--module` は、ファイルを持たない名前（標準ライブラリや site-packages のモジュール）の関数・クラスも出す。`--only` は、挙げた関数・クラスの名前だけを出す（大きいモジュールを全部出さないため）。`--names` は、モジュールの中の名前（`Field`・`Session.get`・`os.path`）が指す物（関数・クラス・モジュール・それ以外）を、別のモジュールから import した名前も含めて出す（`names`。形は `docs/design.md` の 10）。名前を型の注釈として使ったときの型（`annotation`。`Annotated[T, …]` は T、別名・`NewType`・`Union` も）も出す。`--implementers` は、Protocol のクラスごとに、挙げたファイルのクラスのうちインスタンスを代入できるクラスを出す（`implementers`）。`--serve` を付けると常駐し、標準入力から 1 行に 1 つの問い（同じ中身の JSON）を読んで、1 行に 1 つの答えを返す（ty のデータベースは 1 つだけ作る）。定義が `.pyi` のときは、ty が引ける本物の `.py` の位置を `source`（`{"file", "line"}`）に出す。
 
 閾値は `--threshold <数>`（既定 10。ruff の C901 の既定と同じ）。ty のプロジェクトの根は、ty の設定（`pyproject.toml` の `[tool.ty]`・`ty.toml`）と仮想環境を読む所。例: `ty-mccabe --list . src`。
 
@@ -82,7 +82,7 @@ cargo test --release
 パッチを直すときは、`vendor/ruff` で直してから `python scripts/prepare_ty.py save` で `patches/ty.patch` に書き出す。
 
 - `tests/evade.rs`: 迂回の例（`tests/fixture/evade/`。分けた・辞書や欄に入れた・コールバックにした・特殊メソッドや Protocol の実装に移した・デコレータで登録した・別のモジュールに分けた・閾値以上の塊を切り出した・呼び合う組にした・名前を文字列で引いたなど）ごとに、行に書いた期待（関数の行の `# 期待 <数>`・`# 期待 分からない`、モジュールの最上位は `# <module> 期待 <数>`）と、閾値 8 で測った答えが同じこと。ty が答えないために本来の数にならない例は、期待の後ろに `限界 <今の数>（理由）` を書き、今の数と照らす（`docs/design.md` の 8）。
-- `tests/types.rs`: `ty-types` の JSON の形と、組み込み・ジェネリックの引数・Union・外のジェネリックのクラス・注釈の無い引数・クラスの欄・式の型・LiteralString・NewType・プロトコル・束縛メソッド・property・デコレータ・真偽の判定・async・overload・`--module`・`--only`・`--names`（`annotation`。`Annotated`・`Union`・別名・`NewType`・クラス）、常駐（`--serve`。1 回の起動と同じ答え・壊れた行の `error`・入力が閉じたら 0）、`.pyi` の定義の `source`。
+- `tests/types.rs`: `ty-types` の JSON の形と、組み込み・ジェネリックの引数・Union・外のジェネリックのクラス・注釈の無い引数・クラスの欄・式の型・LiteralString・NewType・プロトコル・束縛メソッド・property・デコレータ・真偽の判定・async・overload・`--module`・`--only`・`--names`（`annotation`。`Annotated`・`Union`・別名・`NewType`・クラス）、`--implementers`、常駐（`--serve`。1 回の起動と同じ答え・壊れた行の `error`・入力が閉じたら 0）、`.pyi` の定義の `source`。
 - `tests/smoke.rs`: 小さなプロジェクトでの数（呼ぶ先・下位のクラスの上書き・コンストラクタ・中に書いた関数）・閾値の効き方・終了コード・パスの出し方。
 
 ## 公開の準備（持ち主が 1 回だけ）
