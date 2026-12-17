@@ -31,6 +31,20 @@ index a23f4cd8d2..9af849cb6f 100644
  
 -mod function_is_too_complex;
 +pub mod function_is_too_complex;
+diff --git a/crates/ty_python_semantic/src/lib.rs b/crates/ty_python_semantic/src/lib.rs
+index 7fe7374f10..e7d1708af3 100644
+--- a/crates/ty_python_semantic/src/lib.rs
++++ b/crates/ty_python_semantic/src/lib.rs
+@@ -43,7 +43,8 @@ pub use ty_site_packages::{
+     VirtualEnvironmentCandidates,
+ };
+ pub use types::ide_support::{
+-    ImplementationsFinder, ImportAliasResolution, ResolvedDefinition, TypeHierarchyClass,
++    CallSignatureDetails, ImplementationsFinder, ImportAliasResolution, ResolvedDefinition,
++    TypeHierarchyClass, resolved_call_signature,
+     definitions_for_attribute, definitions_for_bin_op, definitions_for_imported_symbol,
+     definitions_for_name, definitions_for_unary_op, map_stub_definition, type_hierarchy_prepare,
+     type_hierarchy_subtypes, type_hierarchy_supertypes,
 diff --git a/crates/ty_python_semantic/src/place.rs b/crates/ty_python_semantic/src/place.rs
 index 5480f99ae3..60574f11bd 100644
 --- a/crates/ty_python_semantic/src/place.rs

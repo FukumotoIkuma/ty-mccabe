@@ -167,7 +167,7 @@ ty の版を上げてパッチが当たらなければ、版の追従は PR を�
       "is_async": false,
       "overloads": [{"parameters": [...], "result": <型の木>}…]}},
   "classes": {"<qualname>": {"line": 3, "bases": [<型の木>], "fields": [{"name": "x", "owner": "<宣言したクラスの完全な名前>", "type": <型の木>}]}},
-  "expressions": [{"start": <バイト位置>, "end": <バイト位置>, "type": <型の木>}]（`--expressions` で聞いたファイルだけ）
+  "expressions": [{"start": <バイト位置>, "end": <バイト位置>, "type": <型の木>, "call": {"parameters": [...]}}]（`--expressions` で聞いたファイルだけ。`call` は呼び出しの式だけ）
 }}, "modules": {"<モジュール名>": {"file": "<ty が解決したパス>", "functions": {...}, "classes": {...}}
   または {"error": "unresolved"}}}
 ```
@@ -179,6 +179,7 @@ ty の版を上げてパッチが当たらなければ、版の追従は PR を�
 - overloads は、実装の関数の overload の宣言を、ソースの順に並べる。overload が無い関数は空。形は `parameters`・`result` だけ（実装の宣言は `parameters`・`result` に入る）。
 - クラスの欄は、クラス本体の直下の `x: T` の文（注釈のある名前）を、自分から MRO の順に、基底クラスの分も足したもの（`builtins.object` は除く）。自分の欄が先で、基底の欄は本体の順。同じ名前を複数のクラスが宣言していたら、MRO で先のクラスの 1 件だけ入る。`owner` は宣言したクラスの完全な名前。型は ty がクラスのメンバーとして答える型（基底がジェネリックなら、型の引数を当てた後の型）。
 - `expressions` は、`--expressions` で聞いた位置の式のうち ty が型を答えるもの。答えない式（代入の左辺の組・生成器式の全体・注釈の添字の中の組）は出さない。位置は UTF-8 のバイト位置。
+- `call` は、呼び出しの式で ty が選んだ宣言の引数の並び（形は関数の `parameters` と同じ）。overload は引数の型で選んだ 1 つ、型変数はこの呼び出しで決まった型を当てる。束縛したメソッドの `self` と、クラスを呼んだときの `self`・`cls` は除く。型の検査が通らない呼び出しは、引数の対応が最も多い宣言になる（ty の `resolved_call_signature` の答えのまま）。宣言の引数と表示する引数の数が違う呼び出し（`ParamSpec` の宣言など）は出さない。
 - `class_mro` は、出した型の木に出たクラス（`class`・`literal.class`・`typed_dict`・`newtype` の節）と、`classes` のクラス自身の完全な名前ごとに、ty の MRO の順の基底の完全な名前を出す。自分と `builtins.object` は除く。型の引数は付けない。ty がクラスの基底と答えないもの（Any・動的な基底・`Protocol`・`Generic`・TypedDict の特殊形式）は名前が無いので除く。ABC の基底は ty が答える名前（`typing.Iterable`）で出る。`newtype` は、ty が `NewType` を基底の型の下位として扱うので、基底のクラスと、その MRO を並べる（基底が `float`・`complex` のときは空）。
 
 型の木（Lean 側と同じく、定数は完全な名前、引数は入れ子）:
