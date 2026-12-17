@@ -12,7 +12,7 @@ use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
 use ruff_db::source::line_index;
 use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, walk_body, walk_expr};
-use ruff_python_ast::{Expr, Stmt, StmtFunctionDef};
+use ruff_python_ast::{Expr, ExprCall, Stmt, StmtFunctionDef};
 use ruff_text_size::Ranged;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -32,7 +32,7 @@ use ty_python_semantic::types::{
 };
 use ty_python_semantic::{
     HasDefinition, HasType, ImportAliasResolution, ResolvedDefinition, SemanticModel, definitions_for_imported_symbol,
-    map_stub_definition,
+    map_stub_definition, resolved_call_signature,
 };
 
 use ty_mccabe::project;
@@ -725,9 +725,46 @@ fn expressions_json(db: &ProjectDatabase, file: File, positions: &HashSet<(u32, 
         .filter(|e| positions.contains(&(e.start().to_u32(), e.end().to_u32())))
         .filter_map(|e| {
             let ty = e.inferred_type(&model)?;
-            Some(json!({"start": e.start().to_u32(), "end": e.end().to_u32(), "type": tree(db, &model, ty, &[])}))
+            let mut value =
+                json!({"start": e.start().to_u32(), "end": e.end().to_u32(), "type": tree(db, &model, ty, &[])});
+            if let Expr::Call(call) = e
+                && let Some(parameters) = call_parameters(db, &model, call)
+            {
+                value["call"] = json!({"parameters": parameters});
+            }
+            Some(value)
         })
         .collect()
+}
+
+/// 呼び出しの式に ty が当てた宣言の引数（overload は引数の型で選んだ物）。型は、この呼び出しの引数の型から決めた型の変数を
+/// 当てはめた型。受け手から呼ぶメソッドの `self`・クラスを呼ぶときの `self`・`cls` は並びに入らない。宣言の引数と表示する
+/// 引数が一致しない物（`ParamSpec` の宣言など）は答えない。
+fn call_parameters<'db>(db: &'db ProjectDatabase, model: &SemanticModel<'db>, call: &ExprCall) -> Option<Vec<Value>> {
+    let details = resolved_call_signature(model, call)?;
+    let declared = details.signature.parameters().as_slice();
+    if declared.len() != details.parameters.len() {
+        return None;
+    }
+    Some(
+        declared
+            .iter()
+            .zip(&details.parameters)
+            .map(|(parameter, shown)| {
+                let (kind, has_default) = match parameter.kind() {
+                    ParameterKind::PositionalOnly { default_type, .. } => ("positional_only", default_type.is_some()),
+                    ParameterKind::PositionalOrKeyword { default_type, .. } => {
+                        ("positional_or_keyword", default_type.is_some())
+                    }
+                    ParameterKind::Variadic { .. } => ("var_positional", false),
+                    ParameterKind::KeywordOnly { default_type, .. } => ("keyword_only", default_type.is_some()),
+                    ParameterKind::KeywordVariadic { .. } => ("var_keyword", false),
+                };
+                let name = parameter.name().map_or("", |n| n.as_str());
+                json!({"name": name, "kind": kind, "has_default": has_default, "type": tree(db, model, shown.ty, &[])})
+            })
+            .collect(),
+    )
 }
 
 /// 定義のクラスの型。デコレータがあれば、デコレータを当てる前の型（ty が定義に付けた型）。

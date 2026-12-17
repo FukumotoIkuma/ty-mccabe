@@ -409,6 +409,68 @@ fn positions_that_match_no_expression_are_left_out() {
     assert_eq!(expressions[0]["end"], start + 4);
 }
 
+const CALLS: &str = "\
+from typing import overload
+
+
+@overload
+def pick(x: int) -> int: ...
+@overload
+def pick(x: str, y: int = 0) -> str: ...
+def pick(x, y=0):
+    return x
+
+
+def first[T](xs: list[T]) -> T:
+    return xs[0]
+
+
+a = pick(\"s\")
+b = first([1])
+c = [1]
+c.append(2)
+";
+
+/// 出した JSON の、ソースの `text` の呼び出しの式に ty が当てた引数。
+fn call_parameters(source: &str, file: &str, text: &str) -> Value {
+    let dir = project(&[("pkg/__init__.py", ""), (file, source)]);
+    let start = source.find(text).unwrap();
+    let out = run_expressions(dir.path(), file, &[(start, start + text.len())]);
+    let expressions = file_json(&out, file)["expressions"].clone();
+    expressions[0]["call"]["parameters"].clone()
+}
+
+#[test]
+fn call_carries_the_overload_chosen_by_the_argument_types() {
+    assert_eq!(
+        call_parameters(CALLS, "pkg/a.py", "pick(\"s\")"),
+        json!([
+            {"name": "x", "kind": "positional_or_keyword", "has_default": false, "type": {"class": "builtins.str", "args": []}},
+            {"name": "y", "kind": "positional_or_keyword", "has_default": true, "type": {"class": "builtins.int", "args": []}},
+        ])
+    );
+}
+
+#[test]
+fn call_parameters_have_the_type_variables_this_call_decides() {
+    assert_eq!(
+        call_parameters(CALLS, "pkg/a.py", "first([1])"),
+        json!([{
+            "name": "xs",
+            "kind": "positional_or_keyword",
+            "has_default": false,
+            "type": {"class": "builtins.list", "args": [{"class": "builtins.int", "args": []}]},
+        }])
+    );
+}
+
+#[test]
+fn method_call_from_a_receiver_leaves_out_self() {
+    let parameters = call_parameters(CALLS, "pkg/a.py", "c.append(2)");
+    assert_eq!(parameters.as_array().unwrap().len(), 1, "{parameters}");
+    assert_eq!(parameters[0]["type"], json!({"class": "builtins.int", "args": []}));
+}
+
 #[test]
 fn function_and_class_names_follow_the_scope_they_are_written_in() {
     let dir = project(&[("pkg/__init__.py", ""), ("pkg/a.py", NESTED)]);
