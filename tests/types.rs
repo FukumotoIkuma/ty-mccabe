@@ -1231,3 +1231,68 @@ fn annotation_is_the_type_the_name_means_as_an_annotation() {
     assert!(names["f"].get("annotation").is_none(), "{names}");
     assert!(names["v"].get("annotation").is_none(), "{names}");
 }
+
+const SHAPES: &str = "\
+from typing import Protocol
+
+
+class HasArea(Protocol):
+    def area(self) -> int: ...
+
+
+class Sized(HasArea, Protocol):
+    def size(self) -> int: ...
+
+
+class Square:
+    def area(self) -> int:
+        return 4
+
+
+class Text:
+    def area(self) -> str:
+        return ''
+
+
+def outer() -> None:
+    class Local:
+        def area(self) -> int:
+            return 1
+
+
+class Explicit(HasArea):
+    pass
+
+
+def plain() -> None:
+    pass
+";
+
+/// `--implementers` で `implementers` を聞いて回す。JSON は cwd の `implementers.json` に書く。
+fn run_implementers(cwd: &Path, question: Value) -> Output {
+    std::fs::write(cwd.join("implementers.json"), question.to_string()).unwrap();
+    run(cwd, &["--implementers", "implementers.json"])
+}
+
+/// Protocol のクラスごとに、ファイルのクラスのうちインスタンスを代入できる物を、定義の順に並べる。メソッドの型が合わない物・
+/// Protocol のクラス（子の Protocol も）は並べない。関数の中のクラスと、Protocol を明示して継いだクラスも並べる。並べたクラスの
+/// MRO は `class_mro` に出る。Protocol でない名前・無い名前は null。
+#[test]
+fn implementers_are_the_classes_ty_can_assign_to_the_protocol() {
+    let dir = project(&[("shapes.py", SHAPES)]);
+    let out = run_implementers(
+        dir.path(),
+        json!({"protocols": {"shapes": ["HasArea", "Square", "plain", "nope"]}, "files": ["shapes.py"]}),
+    );
+    let all = output_json(&out);
+    let answers = &all["implementers"]["shapes"];
+    assert_eq!(
+        answers["HasArea"],
+        json!(["shapes.Square", "shapes.outer.<locals>.Local", "shapes.Explicit"]),
+        "{answers}"
+    );
+    assert!(answers["Square"].is_null(), "{answers}");
+    assert!(answers["plain"].is_null(), "{answers}");
+    assert!(answers["nope"].is_null(), "{answers}");
+    assert_eq!(all["class_mro"]["shapes.Explicit"], json!(["shapes.HasArea"]), "{all}");
+}
